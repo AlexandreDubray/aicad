@@ -9,10 +9,14 @@ limit. The searches differ only in how they repair:
 - the **belief propagation** search repairs with belief propagation on the diagrams of the
   constraints, from uniform probabilities. It needs nothing but the problems;
 - the **neural prior** searches (`NeuralPrior`, `NeuralPriorBp`) start from the predictions of a
-  trained network (see [](learning.md); needs the `learning` feature).
+  trained network (see [](learning.md); needs the `learning` feature);
+- the **relaxed MDD** search (`NeuralRelaxedMdd`) also starts from a trained network, and repairs
+  along a path of a relaxed diagram of the whole problem, sampled with the network's
+  probabilities. A diagram without any path proves the problem has no solution, and one with a
+  path of exact nodes gives a solution, both before the first step.
 
-A local search finds solutions but cannot prove that there are none: to prove it, compile the
-problem. Many problems can be searched together: they are stepped as one batch. A search that is not
+A local search finds solutions but cannot prove that there are none, except the relaxed MDD
+search when its diagram has no path: otherwise, to prove it, compile the problem. Many problems can be searched together: they are stepped as one batch. A search that is not
 one of these, or a different destroy operator, can be plugged in from your own crate: see
 *Contributing*.
 

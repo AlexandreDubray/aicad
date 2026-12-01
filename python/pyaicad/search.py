@@ -4,8 +4,9 @@
 assignment and repeatedly destroys part of it and repairs it, until it satisfies the model or a
 limit is reached. Every search runs the same loop; they differ in how they repair. A
 :class:`BeliefPropagationSearch` repairs with belief propagation on the diagrams of the
-constraints; :class:`NeuralPriorSearch` starts from the predictions of a trained network, and
-:class:`NeuralPriorBPSearch` then refines them with belief propagation.
+constraints; :class:`NeuralPriorSearch` starts from the predictions of a trained network,
+:class:`NeuralPriorBPSearch` then refines them with belief propagation, and
+:class:`NeuralRelaxedMddSearch` samples them along the paths of a relaxed diagram of the model.
 
 >>> import pyaicad as ac
 >>> m = ac.Model()
@@ -16,14 +17,15 @@ constraints; :class:`NeuralPriorSearch` starts from the predictions of a trained
 >>> result.status, m.check(result.assignment)
 (<Status.FEASIBLE: 'feasible'>, True)
 
-A local search cannot prove that a model has no solution; for that, compile it
-(:class:`pyaicad.Compiler`).
+Only :class:`NeuralRelaxedMddSearch` can prove that a model has no solution, when its relaxed
+diagram has no path; otherwise, compile the model (:class:`pyaicad.Compiler`).
 """
 
 from __future__ import annotations
 
 import enum
 import math
+import operator
 import os
 from dataclasses import dataclass, replace
 from typing import Any, List, Optional, Sequence, Union, overload
@@ -31,6 +33,7 @@ from typing import Any, List, Optional, Sequence, Union, overload
 from . import _core
 from ._runtime import require_learning, set_seed
 from .learning import Checkpoint
+from .mdd import CompileLimits, _passes
 from .model import Model
 
 __all__ = [
@@ -41,6 +44,7 @@ __all__ = [
     "NeuralPriorSearch",
     "NeuralPriorBPSearch",
     "BeliefPropagationSearch",
+    "NeuralRelaxedMddSearch",
 ]
 
 
@@ -48,7 +52,17 @@ class Status(str, enum.Enum):
     """What a search established."""
 
     FEASIBLE = "feasible"  #: a solution was found
-    UNKNOWN = "unknown"  #: none was found before a limit; a local search never proves infeasibility
+    INFEASIBLE = "infeasible"  #: proved to have no solution (only by NeuralRelaxedMddSearch)
+    UNKNOWN = "unknown"  #: none was found before a limit
+
+
+def _status(native: Any) -> Status:
+    """The :class:`Status` of the native status of a solution."""
+    if native == _core.PyStatus.Satisfiable:
+        return Status.FEASIBLE
+    if native == _core.PyStatus.Unsatisfiable:
+        return Status.INFEASIBLE
+    return Status.UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -104,6 +118,16 @@ def _check_search(destroy: str, destroy_fraction: float, batch_size: Optional[in
         raise ValueError(f"batch_size must be at least 1, got {batch_size!r}")
 
 
+def _check_temperature(temperature: float) -> None:
+    """The temperature of a softmax: a positive, finite number."""
+    if (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+        or not (math.isfinite(temperature) and temperature > 0)
+    ):
+        raise ValueError(f"temperature must be a positive, finite number, got {temperature!r}")
+
+
 def _check_tolerance(tolerance: float) -> None:
     """The tolerance that stops belief propagation once the marginals settle."""
     if (
@@ -154,7 +178,7 @@ class _LocalSearch:
         )
         return [
             Result(
-                status=Status.UNKNOWN if s.solution is None else Status.FEASIBLE,
+                status=_status(s.status),
                 assignment=None if s.solution is None else list(s.solution),
                 runtime=s.runtime,
                 compile_time=s.compilation_runtime,
@@ -206,6 +230,7 @@ class NeuralPriorSearch(_LocalSearch):
     def __post_init__(self) -> None:
         require_learning("NeuralPriorSearch")
         _check_search(self.destroy, self.destroy_fraction, self.batch_size)
+        _check_temperature(self.temperature)
 
     def _checkpoint(self) -> Optional[Checkpoint]:
         return _load(self.checkpoint)
@@ -318,8 +343,87 @@ class BeliefPropagationSearch(_LocalSearch):
         )
 
 
-Search = Union[NeuralPriorSearch, NeuralPriorBPSearch, BeliefPropagationSearch]
-_SEARCHES = (NeuralPriorSearch, NeuralPriorBPSearch, BeliefPropagationSearch)
+@dataclass(frozen=True)
+class NeuralRelaxedMddSearch(_LocalSearch):
+    """Solves by local search in a relaxed MDD of the whole problem, compiled once per problem with
+    at most ``width`` nodes per layer, with the predictions of a trained network. The paths of the
+    diagram are the assignments the search can move to, every solution among them; the network's
+    probabilities are the distribution over them. At each iteration, part of the assignment is
+    destroyed and a path is drawn edge by edge, each edge in proportion to the probability of its
+    value; the variables not destroyed keep their values unless the path reaches a node without an
+    edge for them. ``temperature`` softens the distribution to explore more paths, and a wider
+    diagram holds fewer paths that are not solutions.
+
+    A diagram without any path proves its problem infeasible, and a path of exact nodes is a
+    solution: both are reported before the first iteration.
+
+    What problems a network accepts depends on the network: see its documentation in the Rust
+    crate (``neural::consformer`` for ConsFormer).
+
+    Args:
+        checkpoint: The trained network, a :class:`~pyaicad.learning.Checkpoint` or the path of
+            one.
+        destroy: Which variables are repaired at each iteration; see :class:`NeuralPriorSearch`.
+        destroy_fraction: The fraction of the variables repaired at each iteration.
+        width: The largest number of nodes of a layer of the relaxed MDD, at least 1.
+        temperature: Softens (above 1) or sharpens (below 1) the network's prediction before it
+            weights the paths.
+        max_passes: The most passes of the refinement that compiles each diagram, as in
+            :meth:`pyaicad.Compiler.compile`; ``None`` refines to the fix point. The later passes
+            tighten a diagram little for what they cost.
+        compile_limits: Bounds the compilation of each diagram (:class:`pyaicad.CompileLimits`).
+            A compilation that reaches a limit keeps the diagram built so far, still a valid
+            relaxation, and the search uses it. The compilation time counts in the ``runtime``
+            and ``compile_time`` of the result, and in the time limit of the search.
+        batch_size: How many problems are stepped together on the device; see
+            :class:`NeuralPriorSearch`.
+    """
+
+    checkpoint: Union[Checkpoint, str, "os.PathLike[str]"]
+    destroy: str = "related"
+    destroy_fraction: float = 1.0
+    width: int = 1
+    temperature: float = 1.0
+    max_passes: Optional[int] = None
+    compile_limits: Optional[CompileLimits] = None
+    batch_size: Optional[int] = None
+
+    name = "neural-relaxed-mdd"
+
+    def __post_init__(self) -> None:
+        require_learning("NeuralRelaxedMddSearch")
+        _check_search(self.destroy, self.destroy_fraction, self.batch_size)
+        if isinstance(self.width, bool) or operator.index(self.width) < 1:
+            raise ValueError(f"width must be an integer of at least 1, got {self.width!r}")
+        _check_temperature(self.temperature)
+        _passes(self.max_passes)
+        if self.compile_limits is not None and not isinstance(self.compile_limits, CompileLimits):
+            raise TypeError(
+                f"compile_limits must be a CompileLimits, got {type(self.compile_limits).__name__}"
+            )
+
+    def _checkpoint(self) -> Optional[Checkpoint]:
+        return _load(self.checkpoint)
+
+    def _search(self) -> Any:
+        limits = self.compile_limits
+        return _core.PySearch.NeuralRelaxedMdd(
+            destroy_kind=_DESTROY[self.destroy],
+            destroy_fraction=self.destroy_fraction,
+            width=self.width,
+            max_passes=self.max_passes,
+            compile_time_limit=None if limits is None else limits.time_limit,
+            compile_node_limit=None if limits is None else limits.node_limit,
+            temperature=float(self.temperature),
+        )
+
+
+Search = Union[
+    NeuralPriorSearch, NeuralPriorBPSearch, BeliefPropagationSearch, NeuralRelaxedMddSearch
+]
+_SEARCHES = (
+    NeuralPriorSearch, NeuralPriorBPSearch, BeliefPropagationSearch, NeuralRelaxedMddSearch
+)
 
 
 @overload
@@ -355,8 +459,9 @@ def local_search(
     Args:
         problems: A model, giving one result, or a list of models, giving a list of results in the
             same order.
-        search: How the search repairs: :class:`NeuralPriorSearch`, :class:`NeuralPriorBPSearch`
-            or :class:`BeliefPropagationSearch`, with their settings.
+        search: How the search repairs: :class:`NeuralPriorSearch`, :class:`NeuralPriorBPSearch`,
+            :class:`BeliefPropagationSearch` or :class:`NeuralRelaxedMddSearch`, with their
+            settings.
         limits: When to stop, per problem. No limit by default: a search that finds no solution
             then runs forever.
         seed: Makes the run reproducible: it seeds the search and every other source of randomness
@@ -364,8 +469,8 @@ def local_search(
     """
     if not isinstance(search, _SEARCHES):
         raise TypeError(
-            "search must be a NeuralPriorSearch, a NeuralPriorBPSearch or a "
-            f"BeliefPropagationSearch, got {search!r}"
+            "search must be a NeuralPriorSearch, a NeuralPriorBPSearch, a "
+            f"BeliefPropagationSearch or a NeuralRelaxedMddSearch, got {search!r}"
         )
     limits = Limits() if limits is None else limits
     single = isinstance(problems, Model)

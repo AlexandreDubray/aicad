@@ -16,26 +16,31 @@ use super::problem::PyProblem;
 /// the eye, rarely enough that taking the GIL to check costs nothing.
 const SIGNAL_CHECK_PERIOD: Duration = Duration::from_millis(50);
 
-/// The limits given from Python: seconds and nodes, either may be absent.
-fn limits_of(time_limit: Option<f64>, node_limit: Option<usize>) -> PyResult<CompileLimits> {
+/// The limits given from Python: seconds and nodes, either may be absent. Fails with the message
+/// to show on a negative or infinite time and on a node limit of 0.
+pub(super) fn compile_limits(
+    time_limit: Option<f64>,
+    node_limit: Option<usize>,
+) -> Result<CompileLimits, String> {
     let mut limits = CompileLimits::new();
     if let Some(seconds) = time_limit {
         let time = Duration::try_from_secs_f64(seconds).map_err(|_| {
-            PyValueError::new_err(format!(
-                "time_limit must be a non-negative number of seconds, got {seconds}"
-            ))
+            format!("time_limit must be a non-negative number of seconds, got {seconds}")
         })?;
         limits = limits.with_time_limit(time);
     }
     if let Some(nodes) = node_limit {
         if nodes == 0 {
-            return Err(PyValueError::new_err(
-                "node_limit must be at least 1: every diagram has a node",
-            ));
+            return Err("node_limit must be at least 1: every diagram has a node".to_string());
         }
         limits = limits.with_node_limit(nodes);
     }
     Ok(limits)
+}
+
+/// [`compile_limits`], failing with a `ValueError`.
+fn limits_of(time_limit: Option<f64>, node_limit: Option<usize>) -> PyResult<CompileLimits> {
+    compile_limits(time_limit, node_limit).map_err(PyValueError::new_err)
 }
 
 /// Refines `compiler` within `limits` without holding the GIL, so that other Python threads run

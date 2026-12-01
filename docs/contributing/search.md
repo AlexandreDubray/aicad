@@ -10,7 +10,10 @@ two small traits in `src/local_search/mod.rs`:
   (`aicad::Error::IncompatibleProblems`, or `InvalidArgument` for a problem it refuses alone).
 - `SearchState::step(problems, assignments, pending, rng)` performs one iteration: it destroys and
   repairs the assignments of the rows flagged in `pending` and leaves the others as they are.
-  `solved` and `retain` let it free per-row data; both do nothing by default.
+  `solved` and `retain` let it free per-row data; both do nothing by default. `proved(row)` reports
+  what the setup proved about a problem (`Proved::Unsatisfiable`, or `Proved::Solution` found on
+  the way, as the relaxed-MDD search does when its diagram is empty or has an exact path): the
+  engine reports it with 0 iterations and never steps that row. It returns `None` by default.
 
 The engine owns the assignments; the state holds only what the architecture needs besides them.
 

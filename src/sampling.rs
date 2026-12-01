@@ -129,7 +129,8 @@ pub fn uniform_weights(mdd: &Mdd) -> Vec<Vec<f64>> {
 /// share of the total contains it is taken.
 ///
 /// The path is a solution if `mdd` is exact; a relaxed diagram can yield an assignment that
-/// violates a constraint. The random generator is the process-wide one (see `crate::utils`), locked once per path.
+/// violates a constraint. The random generator is the process-wide one (see `crate::utils`),
+/// locked once per path; [`sample_solution_with`] draws from the caller's own.
 ///
 /// # Panics
 ///
@@ -137,6 +138,21 @@ pub fn uniform_weights(mdd: &Mdd) -> Vec<Vec<f64>> {
 /// if a row is shorter than the largest value of its layer, or if every edge leaving a node on the
 /// way has a weight of zero.
 pub fn sample_solution(mdd: &Mdd, weights: &[Vec<f64>]) -> Vec<ValueIndex> {
+    // One lock of the process-wide generator for the whole path, not one per node.
+    crate::utils::with_rng(|rng| sample_solution_with(mdd, weights, rng))
+}
+
+/// Like [`sample_solution`], drawing from the generator `rng` of the caller: a seeded run then
+/// does not depend on what else draws from the process-wide one.
+///
+/// # Panics
+///
+/// As [`sample_solution`].
+pub fn sample_solution_with<R: Rng + ?Sized>(
+    mdd: &Mdd,
+    weights: &[Vec<f64>],
+    rng: &mut R,
+) -> Vec<ValueIndex> {
     assert!(
         !mdd.is_unsat(),
         "cannot sample a solution from an unsatisfiable diagram"
@@ -148,31 +164,28 @@ pub fn sample_solution(mdd: &Mdd, weights: &[Vec<f64>]) -> Vec<ValueIndex> {
     );
     let mut path = Vec::with_capacity(weights.len());
     let mut edge_weights: Vec<f64> = Vec::new();
-    // One lock of the process-wide generator for the whole path, not one per node.
-    crate::utils::with_rng(|rng| {
-        let mut node = mdd.root();
-        while node != mdd.sink() {
-            let NodeIndex(layer, _) = node;
-            edge_weights.clear();
-            edge_weights.extend(mdd.children(node).map(|(value, _)| weights[layer][value.0]));
-            let total: f64 = edge_weights.iter().sum();
-            assert!(
-                total > 0.0,
-                "every edge leaving node {node:?} has a weight of zero: nothing can be sampled"
-            );
-            assert!(
-                total.is_finite(),
-                "cannot sample from weights {edge_weights:?}: they must have a positive, finite sum"
-            );
-            let chosen = draw_with_total(&edge_weights, total, rng);
-            let (value, to) = mdd
-                .children(node)
-                .nth(chosen)
-                .expect("the index of an edge of the node");
-            path.push(value);
-            node = to;
-        }
-    });
+    let mut node = mdd.root();
+    while node != mdd.sink() {
+        let NodeIndex(layer, _) = node;
+        edge_weights.clear();
+        edge_weights.extend(mdd.children(node).map(|(value, _)| weights[layer][value.0]));
+        let total: f64 = edge_weights.iter().sum();
+        assert!(
+            total > 0.0,
+            "every edge leaving node {node:?} has a weight of zero: nothing can be sampled"
+        );
+        assert!(
+            total.is_finite(),
+            "cannot sample from weights {edge_weights:?}: they must have a positive, finite sum"
+        );
+        let chosen = draw_with_total(&edge_weights, total, rng);
+        let (value, to) = mdd
+            .children(node)
+            .nth(chosen)
+            .expect("the index of an edge of the node");
+        path.push(value);
+        node = to;
+    }
     path
 }
 
@@ -343,5 +356,20 @@ mod tests {
     #[should_panic(expected = "has a weight of zero")]
     fn weights_that_forbid_every_edge_cannot_be_sampled() {
         sample_solution(&skewed(), &[vec![0.0, 0.0], vec![1.0, 1.0]]);
+    }
+
+    #[test]
+    fn the_same_seed_samples_the_same_paths() {
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+        let mdd = skewed();
+        let weights = uniform_weights(&mdd);
+        let draw = |seed| {
+            let mut rng = StdRng::seed_from_u64(seed);
+            (0..20)
+                .map(|_| sample_solution_with(&mdd, &weights, &mut rng))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(draw(7), draw(7));
     }
 }

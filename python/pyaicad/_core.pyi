@@ -340,6 +340,42 @@ class PySearch:
             bp_tolerance: float,
         ) -> "PySearch.BeliefPropagation": ...
 
+    @final
+    class NeuralRelaxedMdd(PySearch):
+        __match_args__ = (
+            "destroy_kind",
+            "destroy_fraction",
+            "width",
+            "max_passes",
+            "compile_time_limit",
+            "compile_node_limit",
+            "temperature",
+        )
+        @property
+        def destroy_kind(self) -> PyDestroyKind: ...
+        @property
+        def destroy_fraction(self) -> float: ...
+        @property
+        def width(self) -> int: ...
+        @property
+        def max_passes(self) -> Optional[int]: ...
+        @property
+        def compile_time_limit(self) -> Optional[float]: ...
+        @property
+        def compile_node_limit(self) -> Optional[int]: ...
+        @property
+        def temperature(self) -> float: ...
+        def __new__(
+            cls,
+            destroy_kind: PyDestroyKind,
+            destroy_fraction: float,
+            width: int,
+            max_passes: Optional[int],
+            compile_time_limit: Optional[float],
+            compile_node_limit: Optional[int],
+            temperature: float,
+        ) -> "PySearch.NeuralRelaxedMdd": ...
+
 @final
 class PySolveConfig:
     search: PySearch

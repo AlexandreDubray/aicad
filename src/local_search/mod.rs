@@ -52,7 +52,7 @@ pub use config::{Budget, SearchConfig, SolveConfig};
 #[cfg(feature = "learning")]
 pub use neural_prior::{
     NeuralPriorBpSearch, NeuralPriorBpSearchConfig, NeuralPriorSearch, NeuralPriorSearchConfig,
-    solve_with_network,
+    NeuralRelaxedMddSearch, NeuralRelaxedMddSearchConfig, solve_with_network,
 };
 
 use std::path::Path;
@@ -134,6 +134,24 @@ pub trait SearchState {
     /// Drops the rows not flagged in `keep`; the others keep their order. Does nothing by default,
     /// for a state that holds nothing per row.
     fn retain(&mut self, _keep: &[bool]) {}
+
+    /// What the state proved about the problem of `row` while preparing it, before any step: that
+    /// it has no solution, or a solution found on the way. Asked once, right after
+    /// [`SearchArchitecture::setup`], while the rows still follow the order of the problems: such a
+    /// problem is reported with 0 iterations, and its row is then marked [`solved`](Self::solved)
+    /// and never stepped. `None` by default, for a state that proves nothing.
+    fn proved(&self, _row: usize) -> Option<Proved> {
+        None
+    }
+}
+
+/// What a [`SearchState`] can prove about a problem while preparing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proved {
+    /// The problem has no solution.
+    Unsatisfiable,
+    /// A solution: one value per variable of the problem, in the order of their indices.
+    Solution(Vec<isize>),
 }
 
 /// A random starting assignment for each of `problems`, each value drawn from its domain by `rng`,
@@ -246,6 +264,38 @@ impl LocalSearch {
         let preprocessing_start = Instant::now();
         let mut state = self.architecture.setup(problems)?;
         let preprocessing_runtime = preprocessing_start.elapsed().as_secs_f64();
+
+        // What the state proved while preparing is reported now, with 0 iterations, and those rows
+        // are never stepped.
+        let mut proved = vec![false; problems.len()];
+        for (problem_idx, solution) in solutions.iter_mut().enumerate() {
+            let Some(outcome) = state.proved(problem_idx) else {
+                continue;
+            };
+            let found = match outcome {
+                Proved::Unsatisfiable => Solution::unsatisfiable(),
+                Proved::Solution(assignment) => {
+                    debug_assert!(
+                        problems[problem_idx].is_solution(&assignment),
+                        "a state proved a solution that is not one"
+                    );
+                    assignments[problem_idx].clone_from(&assignment);
+                    Solution::satisfiable(&problems[problem_idx], assignment)
+                }
+            };
+            *solution = Some(
+                found
+                    .with_runtime(stop.start.elapsed().as_secs_f64(), preprocessing_runtime)
+                    .with_iterations(0),
+            );
+            proved[problem_idx] = true;
+            if let Some(bar) = progress {
+                bar.inc(1);
+            }
+        }
+        if proved.contains(&true) {
+            state.solved(&proved);
+        }
 
         // Continues while the budget is not finished, and there is unsolved problem in the batch
         while !stop.is_exhausted() && solutions.iter().any(Option::is_none) {

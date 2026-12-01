@@ -139,3 +139,25 @@ def test_a_destroy_unit_must_hold_variables_of_the_model():
         m.add_destroy_unit([])
     with pytest.raises(ac.ModelError):
         m.add_destroy_unit([x[0], y])
+
+
+@needs_learning
+def test_relaxed_mdd_search_option_validation(tmp_path):
+    for bad in ({"width": 0}, {"width": True}, {"max_passes": 0}, {"temperature": 0},
+                {"temperature": float("inf")}, {"destroy": "nope"}, {"destroy_fraction": 0}):
+        with pytest.raises(ValueError):
+            ac.NeuralRelaxedMddSearch(tmp_path, **bad)
+    with pytest.raises(TypeError):
+        ac.NeuralRelaxedMddSearch(tmp_path, width=1.5)
+    with pytest.raises(TypeError):
+        ac.NeuralRelaxedMddSearch(tmp_path, compile_limits=ac.Limits(time=1))
+    with pytest.raises(TypeError):
+        ac.NeuralRelaxedMddSearch(tmp_path, bp_iterations=2)
+    search = ac.NeuralRelaxedMddSearch(tmp_path)
+    assert (search.destroy, search.destroy_fraction, search.width) == ("related", 1.0, 1)
+    assert (search.max_passes, search.compile_limits, search.temperature) == (None, None, 1.0)
+    limited = search.with_(compile_limits=ac.CompileLimits().with_node_limit(10), max_passes=1)
+    assert limited.compile_limits.node_limit == 10 and limited.max_passes == 1
+    for bad in (0, -1.0, float("nan"), True):
+        with pytest.raises(ValueError):
+            ac.NeuralPriorSearch(tmp_path, temperature=bad)

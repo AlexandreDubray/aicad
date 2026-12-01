@@ -10,7 +10,9 @@ use crate::destroy::DestroyKind;
 use crate::destroy::DestroyOperator;
 use crate::local_search::{BeliefPropagationSearchConfig, SearchConfig, SolveConfig, solve};
 #[cfg(feature = "learning")]
-use crate::local_search::{NeuralPriorBpSearchConfig, NeuralPriorSearchConfig};
+use crate::local_search::{
+    NeuralPriorBpSearchConfig, NeuralPriorSearchConfig, NeuralRelaxedMddSearchConfig,
+};
 use crate::modelling::{Problem, Solution, Status};
 
 use super::problem::PyProblem;
@@ -49,8 +51,8 @@ impl From<&Solution> for PySolution {
     }
 }
 
-#[pyclass(from_py_object)]
-#[derive(Clone)]
+#[pyclass(from_py_object, eq, eq_int)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum PyStatus {
     Satisfiable,
     Unsatisfiable,
@@ -140,6 +142,19 @@ pub enum PySearch {
         bp_iterations: usize,
         bp_tolerance: f64,
     },
+    /// A trained network whose probabilities weight the paths of a relaxed MDD of the problem, of
+    /// at most `width` nodes per layer, compiled in at most `max_passes` passes (`None`: to the
+    /// fix point) and within `compile_time_limit` seconds and `compile_node_limit` nodes; the
+    /// logits are softened by `temperature`. Needs the `learning` feature to run.
+    NeuralRelaxedMdd {
+        destroy_kind: PyDestroyKind,
+        destroy_fraction: f64,
+        width: usize,
+        max_passes: Option<usize>,
+        compile_time_limit: Option<f64>,
+        compile_node_limit: Option<usize>,
+        temperature: f64,
+    },
 }
 
 impl TryFrom<&PySearch> for SearchConfig {
@@ -187,8 +202,40 @@ impl TryFrom<&PySearch> for SearchConfig {
                 bp_iterations: *bp_iterations,
                 bp_tolerance: *bp_tolerance,
             }),
+            #[cfg(feature = "learning")]
+            PySearch::NeuralRelaxedMdd {
+                destroy_kind,
+                destroy_fraction,
+                width,
+                max_passes,
+                compile_time_limit,
+                compile_node_limit,
+                temperature,
+            } => {
+                if *width == 0 || *max_passes == Some(0) {
+                    return Err("width and max_passes must be at least 1".to_string());
+                }
+                if !(*temperature > 0.0 && temperature.is_finite()) {
+                    return Err(format!(
+                        "the temperature must be positive and finite, got {temperature}"
+                    ));
+                }
+                SearchConfig::NeuralRelaxedMdd(NeuralRelaxedMddSearchConfig {
+                    destroy_kind: destroy_kind.into(),
+                    destroy_fraction: *destroy_fraction,
+                    width: *width,
+                    max_passes: max_passes.unwrap_or(usize::MAX),
+                    compile_limits: super::compiler::compile_limits(
+                        *compile_time_limit,
+                        *compile_node_limit,
+                    )?,
+                    temperature: *temperature,
+                })
+            }
             #[cfg(not(feature = "learning"))]
-            PySearch::NeuralPrior { .. } | PySearch::NeuralPriorBp { .. } => {
+            PySearch::NeuralPrior { .. }
+            | PySearch::NeuralPriorBp { .. }
+            | PySearch::NeuralRelaxedMdd { .. } => {
                 return Err(
                     "the neural searches need a build of pyaicad with the `learning` \
                      feature"

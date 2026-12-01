@@ -270,12 +270,65 @@ def test_fit_then_solve_with_the_checkpoint(tmp_path, recipe):
     assert ckpt.domain_size == 3  # 'auto': covers the values 0..2
     assert learning.load(ckpt.path).config == ckpt.config
     test = problems(3)
-    for method in (ac.NeuralPriorSearch(ckpt), ac.NeuralPriorBPSearch(ckpt.path)):
+    for method in (
+        ac.NeuralPriorSearch(ckpt),
+        ac.NeuralPriorBPSearch(ckpt.path),
+        ac.NeuralRelaxedMddSearch(ckpt, width=2, max_passes=1, temperature=2.0),
+    ):
         results = ac.local_search(test, method, ac.Limits(iterations=30), seed=0)
         assert len(results) == 3
         for m, r in zip(test, results):
             if r.found:
                 assert m.check(r.assignment)
+
+
+def impossible_latin(n=3):
+    """A latin square with two equal cells in its first row: no solution."""
+    m = ac.Model()
+    g = m.int_vars((n, n), domain=range(n))
+    m.add(ac.all_different(r) for r in g)
+    m.add(ac.all_different([g[i][j] for i in range(n)]) for j in range(n))
+    m.add(ac.equal(g[0][0], 0))
+    m.add(ac.equal(g[0][1], 0))
+    return m
+
+
+@needs_learning
+def test_the_relaxed_mdd_search_settles_what_its_diagrams_prove(tmp_path):
+    ckpt = learning.fit(
+        Dataset.split(problems(8), 0.25, seed=0),
+        "consformer",
+        checkpoint_dir=tmp_path / "ckpt",
+        seed=0,
+        epochs=1,
+        batch_size=2,
+        validation_interval=1,
+        embedding_size=8,
+        hidden_size=8,
+        expand_size=8,
+    )
+    test = [latin_with_hint(3, 0), impossible_latin()]
+    # Wide enough to be exact: the first has a path of exact nodes, the second no path at all.
+    exact = ac.local_search(test, ac.NeuralRelaxedMddSearch(ckpt, width=100), ac.Limits(iterations=5))
+    assert exact[0].status is ac.Status.FEASIBLE and test[0].check(exact[0].assignment)
+    assert exact[1].status is ac.Status.INFEASIBLE and exact[1].assignment is None
+    assert exact[0].iterations == 0 and exact[1].iterations == 0
+    # A node limit stops the compilation of the first early: it is then searched, and found
+    # (or not) by the steps, never proved infeasible.
+    limited = ac.NeuralRelaxedMddSearch(
+        ckpt, width=100, compile_limits=ac.CompileLimits().with_node_limit(3)
+    )
+    first = ac.local_search(test[0], limited, ac.Limits(iterations=50), seed=0)
+    assert first.status is not ac.Status.INFEASIBLE
+    if first.found:
+        assert test[0].check(first.assignment)
+    # The same seed gives the same run.
+    again = ac.local_search(test[0], limited, ac.Limits(iterations=50), seed=0)
+    assert (again.status, again.assignment, again.iterations) == (
+        first.status,
+        first.assignment,
+        first.iterations,
+    )
 
 
 @needs_learning
@@ -355,3 +408,5 @@ def test_a_build_without_learning_refuses_training_and_neural_searches_clearly(t
         ac.NeuralPriorSearch(tmp_path)
     with pytest.raises(ac.FeatureUnavailableError, match="NeuralPriorBPSearch"):
         ac.NeuralPriorBPSearch(tmp_path)
+    with pytest.raises(ac.FeatureUnavailableError, match="NeuralRelaxedMddSearch"):
+        ac.NeuralRelaxedMddSearch(tmp_path)
