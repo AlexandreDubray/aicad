@@ -109,7 +109,7 @@
 //!         repair_after_merges               (the nodes around a merge)
 //!         update the relaxed flags of the layer
 //!     clean                              (once per sweep)
-//! until a whole sweep splits nothing, or the diagram repeats an earlier one
+//! until a whole sweep splits nothing, or the diagram repeats an earlier one, or max_passes
 //! settle                                    (recompute all properties, tighten)
 //! ```
 //!
@@ -124,6 +124,11 @@
 //! finer properties can allow more splits. Refining
 //! again with a larger width continues from the diagram left by the previous call, so
 //! refining with growing widths and ending with `usize::MAX` gives an exact diagram.
+//!
+//! A refinement stopped by `max_passes` settles too before handing the diagram over. The sweeps
+//! update the properties incrementally, which leaves them coarser than the paths they summarise,
+//! and the relaxed flags computed from them with them: without settling, a diagram whose only path
+//! is a solution could keep relaxed nodes, and its exact path would not be found.
 //!
 //! [`Compiler::refine_with`] and [`Compiler::refine_until`] also take limits on time and on the
 //! number of nodes, and a function asked whether to stop (see [`CompileLimits`]). They are

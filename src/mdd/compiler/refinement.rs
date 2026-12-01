@@ -15,8 +15,10 @@ pub(super) struct Sweep {
 
 /// What `refine` does after a sweep (see `Compiler::after_sweep`).
 pub(super) enum AfterSweep {
-    /// Another sweep.
+    /// Another sweep, without settling first.
     Continue,
+    /// Another sweep: the diagram was settled, and settling changed it.
+    Settled,
     /// Nothing more to do: hand the diagram over.
     Stop,
     /// The budget ran out while settling: hand the diagram over.
@@ -33,8 +35,11 @@ impl Compiler {
     ///
     /// The later passes tighten the diagram little for what they cost, so a limit trades a looser
     /// diagram, still a valid relaxation, for time. It is chosen at each call: a solver can refine
-    /// to a small width with many passes, then to a large one with a few. The relaxed flags of the
-    /// diagram are up to date when it returns.
+    /// to a small width with many passes, then to a large one with a few. A refinement that
+    /// reaches the limit settles the diagram before returning, as one that reaches its fix point
+    /// does (see "Refinement" in the module documentation), so the relaxed flags of the diagram
+    /// follow its paths when it returns, whatever the limit: a diagram whose only path is a
+    /// solution is exact after a single pass.
     ///
     /// [`refine_with`](Self::refine_with) also bounds the time and the size of the diagram.
     ///
@@ -96,6 +101,9 @@ impl Compiler {
         let mut merged_lossily = false;
         let mut seen_fingerprints: HashSet<u64> = HashSet::default();
         seen_fingerprints.insert(self.fingerprint());
+        // Whether the diagram was settled since its last sweep: its properties, and so its
+        // relaxed flags, then describe its paths.
+        let mut settled = false;
         for _ in 0..max_passes {
             let Some(sweep) = self.sweep(max_width, &mut budget) else {
                 return None; // Unsatisfiable: the diagram has been cleared.
@@ -111,13 +119,29 @@ impl Compiler {
                 &mut seen_fingerprints,
                 &mut budget,
             ) {
-                AfterSweep::Continue => {}
-                AfterSweep::Stop => break,
+                AfterSweep::Continue => settled = false,
+                AfterSweep::Settled => settled = true,
+                AfterSweep::Stop => {
+                    settled = true;
+                    break;
+                }
                 AfterSweep::Stopped(reason) => {
                     stopped = Some(reason);
                     break;
                 }
                 AfterSweep::Unsat => return None,
+            }
+        }
+        // The pass limit ended the loop between two sweeps, before the diagram was settled: the
+        // incremental updates of the sweeps leave properties coarser than the paths they
+        // summarise, and with them relaxed flags on nodes whose paths all lead to the same state
+        // (a diagram whose only path is a solution would not be seen as exact). Settling once
+        // makes them follow the paths, as at the end of an unlimited refinement. A refinement
+        // stopped by a limit does not settle: it stops.
+        if !settled && stopped.is_none() {
+            stopped = self.settle(&mut budget);
+            if self.mdd.is_unsat() {
+                return None;
             }
         }
         // Handover: the readers of a finished diagram walk its listed nodes and edges. A stopped
@@ -237,7 +261,7 @@ impl Compiler {
         if cycled || merged_lossily || !seen_fingerprints.insert(self.fingerprint()) {
             AfterSweep::Stop
         } else {
-            AfterSweep::Continue
+            AfterSweep::Settled
         }
     }
 

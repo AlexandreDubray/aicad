@@ -588,9 +588,9 @@ fn a_generous_pass_limit_changes_nothing() {
 }
 
 #[test]
-fn a_limited_refine_is_a_looser_but_sound_diagram_that_more_passes_tighten() {
-    // Every solution stays a path whatever the limit; the later passes remove some of the
-    // other paths, never add any.
+fn a_limited_refine_is_a_sound_diagram_that_more_passes_do_not_loosen() {
+    // Every solution stays a path whatever the limit; on this problem the later passes remove
+    // some of the other paths, never add any (a merge can add some in general).
     let solutions = BigUint::from(5040u32);
     let mut previous = None;
     for limit in [1, 2, 3, usize::MAX] {
@@ -611,10 +611,48 @@ fn a_limited_refine_is_a_looser_but_sound_diagram_that_more_passes_tighten() {
         }
         previous = Some(paths);
     }
+    // Here a single pass, settled at its end, already leaves the diagram of the fix point.
+    assert_eq!(paths_after(6, 1), paths_after(6, usize::MAX));
+}
+
+/// A graph colouring of 16 nodes with 4 colours, each pair of nodes an edge with probability
+/// 0.3 (drawn by a fixed generator): it has no solution, which width 16 proves only at the fix
+/// point.
+fn random_colouring() -> Compiler {
+    let mut seed = 7u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        seed >> 33
+    };
+    let mut problem = Problem::default();
+    let nodes = problem.add_variables(16, (0..4).collect());
+    for i in 0..16 {
+        for j in i + 1..16 {
+            if next() % 100 < 30 {
+                crate::constraints::not_equals(&mut problem, nodes[i], nodes[j]);
+            }
+        }
+    }
+    let problem = Arc::new(problem);
+    let constraints: Vec<ConstraintIndex> = problem.iter_constraints().collect();
+    Compiler::new(problem, CompilationHeuristic::default(), &constraints)
+}
+
+#[test]
+fn more_passes_can_tighten_a_relaxed_diagram() {
+    let paths = |passes: usize| {
+        let mut compiler = random_colouring();
+        compiler.refine(16, passes);
+        compiler.mdd().count_solutions()
+    };
+    let (one, fix_point) = (paths(1), paths(usize::MAX));
     assert!(
-        paths_after(6, 1) > paths_after(6, usize::MAX),
-        "a single pass should leave paths that the fix-point removes"
+        one > BigUint::from(0u32),
+        "a single pass already proves it unsatisfiable"
     );
+    assert_eq!(fix_point, BigUint::from(0u32));
 }
 
 #[test]
@@ -630,6 +668,77 @@ fn the_limit_is_chosen_at_each_call() {
     let after_all = compiler.mdd().count_solutions();
     assert!(after_one > BigUint::from(5040u32));
     assert_eq!(after_all, BigUint::from(5040u32));
+}
+
+/// A Sudoku with a single solution (an instance of the ConsFormer benchmark, -1 for an empty cell):
+/// the hints, then the all-different of every row, column and box.
+fn sudoku_with_a_single_solution() -> Problem {
+    const GRID: [[isize; 9]; 9] = [
+        [1, -1, 0, 8, -1, -1, -1, -1, 3],
+        [-1, -1, 2, -1, -1, -1, 5, 8, -1],
+        [-1, -1, -1, 4, -1, -1, -1, -1, -1],
+        [0, -1, -1, 1, 3, -1, -1, -1, -1],
+        [-1, -1, -1, -1, -1, -1, 3, 6, -1],
+        [-1, -1, -1, -1, -1, -1, 2, -1, -1],
+        [8, 3, -1, -1, -1, -1, -1, -1, -1],
+        [-1, -1, -1, 3, 5, -1, -1, 0, -1],
+        [-1, -1, -1, -1, 2, 6, -1, -1, 5],
+    ];
+    let mut problem = Problem::default();
+    let cells = problem.add_variables(81, (0..9).collect());
+    for (r, row) in GRID.iter().enumerate() {
+        for (c, &value) in row.iter().enumerate() {
+            if value >= 0 {
+                crate::modelling::equal(&mut problem, cells[9 * r + c], value);
+            }
+        }
+    }
+    for i in 0..9 {
+        all_different(&mut problem, (0..9).map(|j| cells[9 * i + j]).collect());
+        all_different(&mut problem, (0..9).map(|j| cells[9 * j + i]).collect());
+        let (r, c) = (3 * (i / 3), 3 * (i % 3));
+        all_different(
+            &mut problem,
+            (0..9).map(|k| cells[9 * (r + k / 3) + c + k % 3]).collect(),
+        );
+    }
+    problem
+}
+
+#[test]
+fn a_limited_refinement_flags_the_nodes_by_the_paths_they_hold() {
+    // Whatever stops the refinement (the passes here, a limit elsewhere), the relaxed flags of
+    // the diagram it hands over describe its paths: a diagram whose only path is the solution
+    // is exact, and that path is found, after a single pass as after the fix point.
+    let problem = Arc::new(sudoku_with_a_single_solution());
+    let constraints: Vec<ConstraintIndex> = problem.iter_constraints().collect();
+    for (width, passes) in [(1, 1), (100, 1), (100, 2), (100, usize::MAX)] {
+        let mut compiler = Compiler::new(
+            Arc::clone(&problem),
+            CompilationHeuristic::default(),
+            &constraints,
+        );
+        compiler.refine(width, passes);
+        let mdd = compiler.mdd();
+        assert_eq!(
+            mdd.count_solutions(),
+            BigUint::from(1u32),
+            "width {width}, {passes} passes"
+        );
+        assert!(
+            mdd.is_exact(),
+            "width {width}, {passes} passes: the diagram is flagged relaxed"
+        );
+        let (values, variables) = mdd.get_solution().expect("the only path is exact");
+        let mut assignment = vec![0; 81];
+        for (value, variable) in values.into_iter().zip(variables) {
+            assignment[variable.0] = value;
+        }
+        assert!(
+            problem.is_solution(&assignment),
+            "width {width}, {passes} passes"
+        );
+    }
 }
 
 #[test]
