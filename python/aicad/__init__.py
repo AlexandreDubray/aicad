@@ -23,9 +23,11 @@ Networks for the neural searches are trained with :mod:`aicad.learning`.
 """
 
 from . import learning
+from ._distributions import warn_if_both_installed as _warn_if_both_installed
 from ._runtime import (
     HAS_LEARNING,
     BuildInfo,
+    cuda_available,
     get_num_threads,
     set_log_level,
     set_num_threads,
@@ -61,6 +63,8 @@ from .search import (
 )
 
 __version__ = version().version
+
+_warn_if_both_installed()
 
 __all__ = [
     # modelling
@@ -107,4 +111,5 @@ __all__ = [
     "CheckpointError",
     "FeatureUnavailableError",
     "HAS_LEARNING",
+    "cuda_available",
 ]

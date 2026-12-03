@@ -36,5 +36,5 @@ sphinx-build -W docs docs/_build                # runs every example of the Pyth
   guide or API reference when something is user-visible.
 - **No dependency from a layer on a later one**, and nothing that needs burn outside the `learning`
   feature.
-- **Both builds working**: the slim wheel must still work, and refuse what needs learning with
-  `FeatureUnavailableError`.
+- **Both builds working**: the build without `learning` (`aicad-compiler`) must still work, and
+  refuse what needs learning with `FeatureUnavailableError`.

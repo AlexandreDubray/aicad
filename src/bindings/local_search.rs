@@ -237,8 +237,8 @@ impl TryFrom<&PySearch> for SearchConfig {
             | PySearch::NeuralPriorBp { .. }
             | PySearch::NeuralRelaxedMdd { .. } => {
                 return Err(
-                    "the neural searches need a build of aicad with the `learning` \
-                     feature"
+                    "the neural searches need aicad-learning (or a build with the \
+                     `learning` feature)"
                         .to_string(),
                 );
             }

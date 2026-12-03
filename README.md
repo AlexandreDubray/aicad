@@ -9,6 +9,15 @@ trained neural network.
 
 `aicad` is a Rust crate, and a Python package of the same name built on it.
 
+```
+pip install aicad-compiler     # the compiler, sampling and the belief-propagation search
+pip install aicad-learning     # all of it, plus training and the neural searches (install one of the two)
+cargo add aicad                # Rust; add `--features learning` for the neural part
+```
+
+Python 3.11 or later, with wheels for Linux, Windows and macOS: see
+[Installation](https://alexandredubray.github.io/aicad/install.html).
+
 ```python
 import aicad as ac
 
@@ -26,8 +35,8 @@ mdd.count()                                               # 576
 Everything about using and extending the library is in the
 **[aicad documentation](https://alexandredubray.github.io/aicad/)**:
 
-- [Installation](https://alexandredubray.github.io/aicad/install.html): the Python package (slim and
-  full builds), the Rust crate, and building from source.
+- [Installation](https://alexandredubray.github.io/aicad/install.html): the Python package (`aicad-compiler`
+  and `aicad-learning`), the Rust crate, and building from source.
 - The Python guide and the Rust guide: modelling, compiling, relaxing, local search and learning,
   with the same examples in both languages.
 - The Python API reference, and the [Rust API](https://docs.rs/aicad).

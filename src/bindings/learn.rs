@@ -284,3 +284,10 @@ pub(crate) fn train_consformer_mdd(
     })
     .map_err(PyErr::from)
 }
+
+/// Whether training and the neural searches run on a CUDA GPU: [`crate::neural::cuda_available`],
+/// without the GIL, since the first call initialises the device.
+#[pyfunction]
+pub(crate) fn cuda_available(py: Python<'_>) -> bool {
+    py.detach(crate::neural::cuda_available)
+}

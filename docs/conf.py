@@ -1,7 +1,7 @@
 """Sphinx configuration of the aicad documentation.
 
 Every code cell of the guide is executed when the documentation is built, so a guide that does
-not match the library fails the build. The chapters about training need the full build of
+not match the library fails the build. The chapters about training need the learning build of
 aicad (the ``learning`` feature) and are skipped when it is not installed.
 """
 

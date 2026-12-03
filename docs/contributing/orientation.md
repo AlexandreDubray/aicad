@@ -29,13 +29,16 @@ layer, the code usually belongs in a later layer.
 |------------|-----------------------------------------------------------------------|
 | (default)  | Modelling, constraints, MDD compiler, sampling, belief propagation, destroy operators, the local-search engine and the belief-propagation search. No heavy dependency. |
 | `learning` | The [burn](https://burn.dev) dependency: `neural`, `learning`, and the neural searches. |
-| `python`   | The PyO3 bindings (the Python package `aicad`, in `src/bindings`). Combine with `learning` for the full wheel. |
+| `python`   | The PyO3 bindings (the Python package `aicad`, in `src/bindings`). Combine with `learning` for `aicad-learning`. |
 
 Code that needs burn is gated with `#[cfg(feature = "learning")]`. A change must build and pass its
-tests with and without the feature (see [](checklist.md)). The Python package is built in two
-flavours, *slim* (`--features python`) and *full* (`--features python,learning`); the Python side
-reads `aicad.HAS_LEARNING` and raises `FeatureUnavailableError` when the slim build is asked for
-something that needs learning.
+tests with and without the feature (see [](checklist.md)). The Python package is published as
+two distributions, `aicad-compiler` (`--features python`) and `aicad-learning`
+(`--features python,learning`), which install the same `aicad` module; the Python side reads
+`aicad.HAS_LEARNING` and raises `FeatureUnavailableError` when `aicad-compiler` is asked for
+something that needs learning. On every platform but macOS, `learning` includes burn's CUDA
+backend (a target-specific dependency in `Cargo.toml`, and `#[cfg(not(target_os = "macos"))]` in
+`neural`).
 
 ## Where the documentation is
 

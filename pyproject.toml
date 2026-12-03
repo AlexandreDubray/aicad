@@ -3,7 +3,9 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "aicad"
+name = "aicad-compiler"
+# The release workflow builds the other distribution, aicad-learning, by renaming this one and
+# adding the `learning` feature (see .github/workflows/release.yml).
 # Taken from Cargo.toml, so the crate and the package never disagree.
 dynamic = ["version"]
 description = "MDD compilation for constraint satisfaction and search strategies built on it"

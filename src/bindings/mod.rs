@@ -18,7 +18,7 @@ pub(crate) use compiler::{PyCompiler, PyMdd};
 pub(crate) use heuristics::{PyMergeHeuristic, PyOrderingHeuristic, PySelectHeuristic};
 #[cfg(feature = "learning")]
 pub(crate) use learn::{
-    PyConsFormerConfig, PyTrainingConfig, train_consformer, train_consformer_mdd,
+    PyConsFormerConfig, PyTrainingConfig, cuda_available, train_consformer, train_consformer_mdd,
 };
 pub(crate) use local_search::{
     PyDestroyKind, PySearch, PySolution, PySolveConfig, PyStatus, run_local_search,
@@ -91,6 +91,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<PyTrainingConfig>()?;
         m.add_function(wrap_pyfunction!(train_consformer, m)?)?;
         m.add_function(wrap_pyfunction!(train_consformer_mdd, m)?)?;
+        m.add_function(wrap_pyfunction!(cuda_available, m)?)?;
     }
     Ok(())
 }

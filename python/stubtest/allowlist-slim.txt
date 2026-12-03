@@ -3,3 +3,4 @@ aicad\._core\.PyConsFormerConfig.*
 aicad\._core\.PyOptimiser.*
 aicad\._core\.PyTrainingConfig.*
 aicad\._core\.train_consformer(_mdd)?
+aicad\._core\.cuda_available

@@ -85,7 +85,7 @@
 
 ## Training
 
-These need the full build.
+These need `aicad-learning`.
 
 ```{eval-rst}
 .. automodule:: aicad.learning

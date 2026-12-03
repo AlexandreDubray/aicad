@@ -20,10 +20,10 @@ a limit. The searches differ only in how they repair:
 - {class}`~aicad.BeliefPropagationSearch` repairs with belief propagation on the diagrams of the
   constraints, from uniform probabilities. It needs nothing but the problem.
 - {class}`~aicad.NeuralPriorSearch` and {class}`~aicad.NeuralPriorBPSearch` start from the
-  predictions of a trained network (see [](learning.md); full build).
+  predictions of a trained network (see [](learning.md); `aicad-learning`).
 - {class}`~aicad.NeuralRelaxedMddSearch` also starts from a trained network, and repairs along a
   path of a relaxed diagram of the whole model, of at most `width` nodes per layer, sampled with
-  the network's probabilities (full build).
+  the network's probabilities (`aicad-learning`).
 
 A local search finds solutions but cannot prove that there are none, with one exception: the
 relaxed diagram of {class}`~aicad.NeuralRelaxedMddSearch` holds every solution, so a diagram

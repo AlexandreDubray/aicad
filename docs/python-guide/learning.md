@@ -12,7 +12,7 @@ kernelspec:
 # Training a network
 
 ```{note}
-This chapter needs the full build of aicad (see [](../install.md)).
+This chapter needs `aicad-learning` (see [](../install.md)).
 ```
 
 The neural searches repair with the predictions of a network. A network is trained on a set of

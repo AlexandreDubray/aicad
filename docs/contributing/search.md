@@ -36,7 +36,7 @@ architecture that redraws the destroyed variables at random.
    cannot gate variants on a feature, so a variant that needs `learning` stays and the conversion
    returns an error without it.
 4. Add the search class to `python/aicad/search.py` (frozen dataclass, defaults, `with_`,
-   validation in `__post_init__`, `require_learning` if it needs the full build), export it, and add it
+   validation in `__post_init__`, `require_learning` if it needs `aicad-learning`), export it, and add it
    to `_core.pyi` and `docs/api.md`.
 
 ## Worked example: a random repair

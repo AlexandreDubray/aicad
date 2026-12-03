@@ -9,9 +9,11 @@ from typing import Any, List, Optional, Sequence, Tuple, final, overload
 from typing_extensions import disjoint_base
 
 # Whether the build includes training and the neural searches (the `learning` feature). When it
-# does not, `PyConsFormerConfig`, `PyOptimiser`, `PyTrainingConfig`, `train_consformer` and
-# `train_consformer_mdd` do not exist.
+# does not, `PyConsFormerConfig`, `PyOptimiser`, `PyTrainingConfig`, `train_consformer`,
+# `train_consformer_mdd` and `cuda_available` do not exist.
 HAS_LEARNING: bool
+
+def cuda_available() -> bool: ...
 
 def build_info() -> dict[str, Any]: ...
 def set_seed(seed: int) -> None: ...

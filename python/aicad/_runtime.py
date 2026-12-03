@@ -12,6 +12,7 @@ from .errors import FeatureUnavailableError
 
 __all__ = [
     "HAS_LEARNING",
+    "cuda_available",
     "BuildInfo",
     "version",
     "set_seed",
@@ -76,12 +77,29 @@ def version() -> BuildInfo:
     return BuildInfo(**info)
 
 
+def cuda_available() -> bool:
+    """Whether training and the neural searches run on a CUDA GPU; otherwise they run on the CPU.
+
+    It needs ``aicad-learning`` on Linux or Windows, an NVIDIA GPU with its driver, and the
+    CUDA runtime compiler (NVRTC). Always ``False`` with ``aicad-compiler`` and on macOS.
+
+    >>> import aicad as ac
+    >>> ac.cuda_available() in (True, False)
+    True
+    """
+    if not HAS_LEARNING:
+        return False
+    return bool(_core.cuda_available())
+
+
 def require_learning(what: str) -> None:
     """Raises :class:`FeatureUnavailableError` naming ``what`` if the build has no ``learning``."""
     if not HAS_LEARNING:
         raise FeatureUnavailableError(
-            f"{what} needs the learning part of aicad, which this build does not include. "
-            "Install the full build, or build from source with `maturin develop --features learning`."
+            f"{what} needs aicad-learning, and this is aicad-compiler, which has no training and "
+            "no neural search. Replace it: `pip uninstall aicad-compiler`, then "
+            "`pip install aicad-learning`. From a checkout: "
+            "`maturin develop --features python,learning`."
         )
 
 
