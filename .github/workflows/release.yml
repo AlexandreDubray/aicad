@@ -1,0 +1,196 @@
+# Builds the release: the wheels and the source archives of the two Python distributions,
+# aicad-compiler and aicad-learning, tests every wheel, and drafts a GitHub release with them.
+# Publishing to PyPI and crates.io is off until switched on (repository variables PUBLISH_PYPI
+# and PUBLISH_CRATES set to `true`, see the jobs at the end).
+#
+# Runs on a tag `v<version>` (the version of Cargo.toml: `git tag v1.0.0 && git push --tags`), or
+# by hand from the Actions tab (Run workflow) to try the build without releasing anything.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The tag names the version that Cargo.toml (and so pyproject.toml, which takes it from there)
+  # holds; the Python spelling of that version is what the smoke tests expect.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.version.outputs.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$crate" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME but Cargo.toml has version $crate"
+            exit 1
+          fi
+          # 1.0.0-rc.1 -> 1.0.0rc1, as maturin writes it into the Python metadata.
+          python=$(echo "$crate" | sed -E 's/-(a|alpha)\.?([0-9]+)$/a\2/; s/-(b|beta)\.?([0-9]+)$/b\2/; s/-rc\.?([0-9]+)$/rc\1/')
+          echo "python=$python" >> "$GITHUB_OUTPUT"
+          echo "crate $crate, Python package $python"
+
+  # One wheel per platform and distribution, for every Python from 3.11 on (abi3). Linux wheels
+  # are built in the manylinux_2_28 container, so they run on any Linux of the last years.
+  wheels:
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [compiler, learning]
+        platform:
+          - { name: linux-x86_64, os: ubuntu-latest, manylinux: "2_28" }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, manylinux: "2_28" }
+          - { name: windows-x86_64, os: windows-latest, manylinux: "" }
+          - { name: macos-arm64, os: macos-latest, manylinux: "" }
+        exclude:
+          # burn on Linux arm is left out: aicad-learning builds there from its source archive.
+          - distribution: learning
+            platform: { name: linux-aarch64, os: ubuntu-24.04-arm, manylinux: "2_28" }
+    name: wheel (${{ matrix.distribution }}, ${{ matrix.platform.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python scripts/release/set_distribution.py ${{ matrix.distribution }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist
+          manylinux: ${{ matrix.platform.manylinux }}
+          rust-toolchain: "1.95.0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.distribution }}-${{ matrix.platform.name }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # The source archive of each distribution: what pip builds on a platform without a wheel. Its
+  # pyproject.toml carries the distribution's name and features (set_distribution.py).
+  sdist:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        distribution: [compiler, learning]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/release/set_distribution.py ${{ matrix.distribution }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist-${{ matrix.distribution }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # Every wheel installed alone in a fresh environment, on the oldest and the newest Python, and
+  # checked from outside the source tree (scripts/release/smoke_test.py).
+  smoke:
+    needs: [version, wheels]
+    runs-on: ${{ matrix.platform.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [compiler, learning]
+        python: ["3.11", "3.x"]
+        platform:
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: windows-x86_64, os: windows-latest }
+          - { name: macos-arm64, os: macos-latest }
+        exclude:
+          - distribution: learning
+            platform: { name: linux-aarch64, os: ubuntu-24.04-arm }
+    name: smoke (${{ matrix.distribution }}, ${{ matrix.platform.name }}, ${{ matrix.python }})
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.distribution }}-${{ matrix.platform.name }}
+          path: dist
+      - run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then bin="$RUNNER_TEMP/venv/Scripts"; else bin="$RUNNER_TEMP/venv/bin"; fi
+          "$bin/python" -m pip install --no-index --find-links dist aicad-${{ matrix.distribution }}
+          cp scripts/release/smoke_test.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          "$bin/python" -I smoke_test.py ${{ matrix.distribution }} --version ${{ needs.version.outputs.python }}
+
+  # A draft GitHub release with every file attached, for a tag only. Publishing it is done by
+  # hand, after a look at the notes.
+  github-release:
+    if: github.ref_type == 'tag'
+    needs: [wheels, sdist, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: dist/*
+
+  # PyPI, by trusted publishing: no token is stored, PyPI checks that the upload comes from this
+  # workflow. Needs, once: a trusted publisher for aicad-compiler and for aicad-learning on PyPI
+  # (repository AlexandreDubray/aicad, workflow release.yml, environment pypi), an environment
+  # `pypi` in the repository settings, and the repository variable PUBLISH_PYPI = true.
+  pypi:
+    if: github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true'
+    needs: [wheels, sdist, smoke]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # crates.io, by trusted publishing as well. Needs, once: the trusted publisher configured in the
+  # settings of the crate on crates.io (repository AlexandreDubray/aicad, workflow release.yml),
+  # and the repository variable PUBLISH_CRATES = true.
+  crates:
+    if: github.ref_type == 'tag' && vars.PUBLISH_CRATES == 'true'
+    needs: [smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

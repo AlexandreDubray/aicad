@@ -31,11 +31,17 @@ jobs:
       - run: python3 scripts/check_layering.py
 
   clippy:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        # The lightest build (no burn), the build with training, and the Python bindings.
+        # The lightest build (no burn), the build with training, and the Python bindings. On
+        # macOS, `learning` has no CUDA backend: its code paths are only compiled there.
+        os: [ubuntu-latest]
         features: ["", "--features learning", "--features python"]
+        include:
+          - os: macos-latest
+            features: "--features learning"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -46,9 +52,11 @@ jobs:
       - run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         features: ["", "--features learning"]
     steps:
       - uses: actions/checkout@v4
@@ -72,29 +80,43 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --no-deps
       - run: cargo doc --no-deps --features learning --document-private-items
+      - run: cargo doc --no-deps --features python,learning --document-private-items
 
-  # The Python package in both builds: the slim wheel (no burn) must work and refuse learning
-  # clearly, the full wheel runs everything. The user guide executes its examples, so building
-  # it with -W is also the test that the guide matches the library. The slim wheel also runs on
-  # the oldest Python that pyproject.toml accepts (`requires-python`).
+  # What `cargo publish` would upload builds on its own: a file the crate needs but that the
+  # `exclude` list of Cargo.toml leaves out fails here, not at release.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo publish --dry-run
+
+  # The Python package in both builds, on Linux, Windows and macOS: the build without learning
+  # (aicad-compiler) must work and refuse learning clearly, on the oldest Python that
+  # pyproject.toml accepts (`requires-python`); the build with learning (aicad-learning) runs
+  # everything, on the newest Python. The user guide executes its examples, so building it with
+  # -W is also the test that the guide matches the library.
   python:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        build: [compiler, learning]
         include:
-          - name: slim
-            features: python
-            python: "3.12"
-            os: ubuntu-latest
-          - name: full
-            features: python,learning
-            python: "3.12"
-            os: ubuntu-latest
-          - name: slim-oldest
+          - build: compiler
             features: python
             python: "3.11"
-            os: ubuntu-latest
-    name: python (${{ matrix.name }})
+          - build: learning
+            features: python,learning
+            python: "3.x"
+    name: python (${{ matrix.build }}, ${{ matrix.os }})
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -105,29 +127,34 @@ jobs:
           toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.name }}
-      - run: python -m venv .venv && .venv/bin/pip install maturin -r requirements.txt
-      - run: .venv/bin/maturin develop --release --features ${{ matrix.features }}
+          key: ${{ matrix.build }}
+      # The scripts of a virtual environment are in Scripts/ on Windows, bin/ elsewhere.
+      - run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = Windows ]; then bin=.venv/Scripts; else bin=.venv/bin; fi
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+          "$bin/python" -m pip install maturin -r requirements.txt
+      - run: $BIN/maturin develop --release --features ${{ matrix.features }}
         env:
           VIRTUAL_ENV: ${{ github.workspace }}/.venv
-      - run: .venv/bin/python -m pytest -q -rs
+      - run: $BIN/python -m pytest -q -rs
       # The stub `python/aicad/_core.pyi` is written by hand: stubtest compares it with the
-      # module just built, so a binding that changes without its stub fails here. The slim build
-      # has no training, which its own allowlist declares.
+      # module just built, so a binding that changes without its stub fails here. The build
+      # without learning has no training, which its own allowlist declares.
       - name: The stub matches the native module
         run: |
-          .venv/bin/pip install mypy
+          $BIN/python -m pip install mypy
           allow="--allowlist python/stubtest/allowlist.txt"
           if [ "${{ matrix.features }}" = python ]; then
             allow="$allow --allowlist python/stubtest/allowlist-slim.txt"
           fi
-          .venv/bin/python -m mypy.stubtest aicad._core $allow
-          .venv/bin/python -m mypy python/aicad
+          $BIN/python -m mypy.stubtest aicad._core $allow
+          $BIN/python -m mypy python/aicad
       - name: Build the user guide
-        if: matrix.name == 'full'
+        if: matrix.build == 'learning' && runner.os == 'Linux'
         run: |
-          .venv/bin/pip install -r docs/requirements.txt
-          .venv/bin/python -m sphinx -b html -W --keep-going docs docs/_build
+          $BIN/python -m pip install -r docs/requirements.txt
+          $BIN/python -m sphinx -b html -W --keep-going docs docs/_build
 
   coverage:
     runs-on: ubuntu-latest
