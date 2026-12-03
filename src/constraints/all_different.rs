@@ -46,9 +46,35 @@
 //!
 //! 1. $v \in A_p \cup A_c$: $v$ is taken on every path above, or on every path below, so no
 //!    assignment going through this edge can take it again.
-//! 2. **Hall set**: let $u$ and $d$ be the numbers of scope variables above and below the
-//!    layer. If $|S_p \cup S_c| = u + d$ and $v \in S_p \cup S_c$, the other $u + d$ variables use
-//!    at least all of these $u + d$ values together, so $v$ is not available.
+//! 2. **Too few values** (pigeonhole, which includes the Hall sets): let $u$ and $d$ be the numbers
+//!    of scope variables above and below the layer. The edge is removed if
+//!
+//!    $$|S_p \cup \{v\}| \le u, \quad |S_c \cup \{v\}| \le d, \quad \text{or} \quad
+//!    |S_p \cup S_c \cup \{v\}| \le u + d.$$
+//!
+//! Why rule 2 is sound, for its first inequality:
+//!
+//! - $S_p$ holds every value taken above the node on some path. A solution through the edge takes
+//!   its $u$ values above the layer in $S_p$, and they are pairwise different.
+//! - With $v$ at the edge, the $u + 1$ variables of the scope from its top down to this layer take
+//!   $u + 1$ different values, all in $S_p \cup \{v\}$.
+//! - So a solution through the edge needs $|S_p \cup \{v\}| \ge u + 1$: when
+//!   $|S_p \cup \{v\}| \le u$ there is none.
+//!
+//! The second inequality is the same argument below the layer, with $S_c$ and $d$. The third is the
+//! whole scope: its $u + d + 1$ variables take different values in $S_p \cup S_c \cup \{v\}$.
+//!
+//! Rule 2 contains the Hall sets: if $v \in S_p$ and $|S_p| = u$, the $u$ variables above use up the
+//! values of $S_p$, and indeed $|S_p \cup \{v\}| = u$; likewise below, and for the other $u + d$
+//! variables of the scope when $v \in S_p \cup S_c$ and $|S_p \cup S_c| = u + d$. It also removes every
+//! edge of a node whose sets are already too small ($|S_p| < u$, say). The one-sided inequalities
+//! matter in a relaxed diagram: a merged node can have $|S_p| = u$ while $A_p \neq S_p$ (the merge
+//! kept paths that repeat a value, which no solution follows), and the values below can make
+//! $|S_p \cup S_c|$ larger than $u + d$, so that neither rule 1 nor the whole scope sees what the side
+//! alone shows. With width 1, where $S$ is the union of the domains, the one-sided inequalities are
+//! the Hall sets of a prefix or a suffix of the scope in the order of the layers. The same three
+//! rules are in the AllDifferent of MiniCPP's MDD compiler (`allDiffMDD`; Gentzel, Michel and van
+//! Hoeve, *HADDOCK: A Language and Architecture for Decision Diagram Compilation*, CP 2020).
 //!
 //! ## Single state
 //!
@@ -69,8 +95,11 @@
 //!   of a fold: $A$ is full (the neutral element of the intersection), $S$ is empty.
 //!   [`empty_property`](Propagator::empty_property) is the property of the root and of the sink:
 //!   no path has assigned anything, so both sets are empty.
-//! - **Layers that are not in the scope are ignored.** The Hall-set counts are only about the
+//! - **Layers that are not in the scope are ignored.** The counts $u$ and $d$ are only about the
 //!   variables of the scope, whatever their position in the order.
+//! - **Rule 2 turns off with zero counts.** A constraint built without Hall sets (embedded in one
+//!   that lets a value repeat) stores $u = d = 0$ at every layer: a set with $v$ added holds at least
+//!   one value, so no inequality of rule 2 can hold, and the filter needs no branch for it.
 //!
 //! # Example
 //!
@@ -173,16 +202,17 @@ pub struct AllDifferent {
     domain: FxHashSet<isize>,
     /// Map each value of the joint domains to a bit in the properties' bitsets.
     val_to_bit: Arc<FxHashMap<isize, usize>>,
-    /// For each layer of the scope, the numbers of scope variables above and below it. Layers out
-    /// of the scope hold `(0, 0)` and are never read. Empty until `update_variable_ordering`.
+    /// For each layer of the scope, the numbers of scope variables above and below it, $(u, d)$ of
+    /// rule 2, or `(0, 0)` when that rule is off (`hall_sets` false). Layers out of the scope hold
+    /// `(0, 0)` and are never read. Empty until `update_variable_ordering`.
     hall_set_bounds: Vec<(usize, usize)>,
     /// Bitset telling if a layer is in the scope of the constraint. Empty until
     /// `update_variable_ordering` is called, which is how a missing ordering is detected.
     layer_in_scope: Vec<u64>,
     /// True if a variable appears more than once in the scope: no assignment is accepted.
     has_duplicate: bool,
-    /// False when the constraint is embedded in one that lets some value repeat, which makes the
-    /// Hall sets meaningless: then the bounds of the Hall rule are never met.
+    /// False when the constraint is embedded in one that lets some value repeat, which makes rule 2
+    /// (too few values) meaningless: its counts are then all zero, so that it never applies.
     hall_sets: bool,
 }
 
@@ -223,7 +253,8 @@ impl AllDifferent {
         }
     }
 
-    /// The same constraint with the Hall-set rule turned off. For constraints that embed an
+    /// The same constraint with rule 2 (too few values: pigeonhole and Hall sets, see the module
+    /// documentation) turned off. For constraints that embed an
     /// `AllDifferent` where one value may be taken any number of times (a dummy value), so that
     /// the variables of the scope do not need to take as many different values as they are.
     pub(super) fn without_hall_sets(mut self) -> Self {
@@ -244,10 +275,11 @@ impl AllDifferent {
     /// rule for constraints that embed an `AllDifferent` and know that every one of `must_cover`
     /// values has to be taken: the edge is also invalid if fewer than `must_cover` values are on
     /// some path through it, that is if $|S_{parent} \cup S_{child} \cup \{v\}| < $ `must_cover`.
-    /// The two rules read the same bit and the same union, which is why they are one function.
+    /// It reads the same union as the whole-scope inequality of rule 2, which is why they are one
+    /// function.
     ///
-    /// The rules of the plain test are repeated here, and not shared with it, so that the plain
-    /// test costs exactly what it would alone.
+    /// The whole-scope test is repeated here, and not shared with the plain test, so that the
+    /// plain test costs exactly what it would alone.
     pub(super) fn is_assignment_invalid_covering(
         &self,
         parent: &AllDifferentProperty,
@@ -263,14 +295,16 @@ impl AllDifferent {
         if parent.value_all_path.contains(bit) || child.value_all_path.contains(bit) {
             return true;
         }
-        let (hall_set_size_up, hall_set_size_down) = self.hall_set_bounds[layer];
-        let combined_size = parent.value_some_path.size_union(&child.value_some_path);
-        let on_some_path =
-            || parent.value_some_path.contains(bit) || child.value_some_path.contains(bit);
-        if combined_size == hall_set_size_up + hall_set_size_down && on_some_path() {
+        let (above, below) = self.hall_set_bounds[layer];
+        let in_parent = parent.value_some_path.contains(bit);
+        let in_child = child.value_some_path.contains(bit);
+        if too_few_values_on_a_side(parent, child, above, below, in_parent, in_child) {
             return true;
         }
-        combined_size + usize::from(!on_some_path()) < must_cover
+        // |S_p ∪ S_c ∪ {v}|, against the whole scope and against the values to cover.
+        let values = parent.value_some_path.size_union(&child.value_some_path)
+            + usize::from(!(in_parent || in_child));
+        values <= above + below || values < must_cover
     }
 
     /// The seed of a fold, as a concrete property (see `identity_property`).
@@ -315,8 +349,9 @@ impl Constraint for AllDifferent {
             self.hall_set_bounds[layer] = if self.hall_sets {
                 (pos, n - 1 - pos)
             } else {
-                // Out of reach of any union of sets, so that the rule never applies.
-                (usize::MAX / 2, usize::MAX / 2)
+                // A set with the value added holds at least one value: with zero counts, no
+                // inequality of rule 2 holds.
+                (0, 0)
             };
         }
     }
@@ -401,13 +436,16 @@ impl Propagator for AllDifferent {
             return true;
         }
 
-        // Hall set: the other variables of the scope (`up` above, `down` below) use at least as
-        // many different values as they are, and these are exactly the values in S.
-        let (hall_set_size_up, hall_set_size_down) = self.hall_set_bounds[layer];
-        let combined_capacity = hall_set_size_up + hall_set_size_down;
-        let combined_size = parent.value_some_path.size_union(&child.value_some_path);
-        combined_size == combined_capacity
-            && (parent.value_some_path.contains(bit) || child.value_some_path.contains(bit))
+        // Too few values (rule 2): the variables of the scope from its top down to this layer,
+        // from this layer down to its bottom, or all of them, need more different values than the
+        // sets and the edge hold together.
+        let (above, below) = self.hall_set_bounds[layer];
+        let in_parent = parent.value_some_path.contains(bit);
+        let in_child = child.value_some_path.contains(bit);
+        too_few_values_on_a_side(parent, child, above, below, in_parent, in_child)
+            || parent.value_some_path.size_union(&child.value_some_path)
+                + usize::from(!(in_parent || in_child))
+                <= above + below
     }
 
     fn update(&self, property: &mut AllDifferentProperty, parent: &AllDifferentProperty, bit: u32) {
@@ -435,6 +473,22 @@ impl Propagator for AllDifferent {
 }
 
 impl Property for AllDifferentProperty {}
+
+/// The one-sided inequalities of rule 2 (see the module documentation):
+/// $|S_p \cup \{v\}| \le u$ or $|S_c \cup \{v\}| \le d$, with `above` $= u$, `below` $= d$, and
+/// `in_parent`, `in_child` telling whether $v$ is already in $S_p$, in $S_c$.
+#[inline]
+fn too_few_values_on_a_side(
+    parent: &AllDifferentProperty,
+    child: &AllDifferentProperty,
+    above: usize,
+    below: usize,
+    in_parent: bool,
+    in_child: bool,
+) -> bool {
+    parent.value_some_path.size() + usize::from(!in_parent) <= above
+        || child.value_some_path.size() + usize::from(!in_child) <= below
+}
 
 #[cfg(test)]
 mod test_all_diff {
@@ -911,85 +965,159 @@ mod test_all_diff {
     // ----------------------------------------------------------------------------------------
 
     /// Three variables over 0..4, ordered 0, 1, 2. The probed layer is 1 (one variable above,
-    /// one below), so the Hall capacity is 2.
+    /// one below).
     fn probe() -> AllDifferent {
         ad(&[dom(4), dom(4), dom(4)])
+    }
+
+    /// Five variables over 0..5, ordered 0..4. The probed layer is 2 (two variables above, two
+    /// below), so the whole scope needs 5 values and the others 4.
+    fn wide_probe() -> AllDifferent {
+        ad(&[dom(5), dom(5), dom(5), dom(5), dom(5)])
+    }
+
+    /// The property of a node reached by each of `paths` (merged), with nothing on every path
+    /// unless all of them share it.
+    fn paths(constraint: &AllDifferent, paths: &[&[isize]]) -> AllDifferentProperty {
+        let properties: Vec<AllDifferentProperty> = paths
+            .iter()
+            .map(|path| path_property(constraint, path))
+            .collect();
+        merged(constraint, &properties)
+    }
+
+    /// The values of `0..domain` that `constraint` accepts at `layer` between the two properties.
+    fn accepted_values(
+        constraint: &AllDifferent,
+        parent: &AllDifferentProperty,
+        child: &AllDifferentProperty,
+        layer: usize,
+        domain: isize,
+    ) -> Vec<isize> {
+        (0..domain)
+            .filter(|&value| {
+                !constraint.is_assignment_invalid(parent, child, layer, constraint.symbol(value))
+            })
+            .collect()
     }
 
     #[test]
     fn a_value_on_every_path_above_is_invalid() {
         let ad = probe();
         let parent = path_property(&ad, &[2]);
-        let child = ad.empty_property();
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(2)));
-        // |S| = 1 is below the capacity 2: nothing else is filtered.
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(3)));
+        // Below: any one value.
+        let child = paths(&ad, &[&[0], &[1], &[2], &[3]]);
+        assert_eq!(accepted_values(&ad, &parent, &child, 1, 4), vec![0, 1, 3]);
     }
 
     #[test]
     fn a_value_on_every_path_below_is_invalid() {
         let ad = probe();
-        let parent = ad.empty_property();
+        let parent = paths(&ad, &[&[0], &[1], &[2], &[3]]);
         let child = path_property(&ad, &[1]);
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(1)));
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(0)));
+        assert_eq!(accepted_values(&ad, &parent, &child, 1, 4), vec![0, 2, 3]);
     }
 
     #[test]
-    fn a_value_on_some_paths_only_is_valid_below_the_capacity() {
+    fn a_value_on_some_paths_only_is_valid_when_there_are_values_enough() {
         let ad = probe();
-        // A = {}, S = {0}: |S| = 1 < 2.
-        let parent = merged(&ad, &[path_property(&ad, &[0]), ad.empty_property()]);
-        let child = ad.empty_property();
-        for value in 0..4 {
-            assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(value)));
-        }
+        // A = {}, S = {0, 1} above and below: two values for one variable on each side, three
+        // with the edge for the three variables.
+        let parent = paths(&ad, &[&[0], &[1]]);
+        let child = paths(&ad, &[&[1], &[2]]);
+        assert_eq!(
+            accepted_values(&ad, &parent, &child, 1, 4),
+            vec![0, 1, 2, 3]
+        );
     }
 
     #[test]
-    fn the_hall_set_filters_the_values_that_fill_the_capacity() {
-        let ad = probe();
-        // A = {}, S = {0, 1} = capacity 2: both values are needed by the other variables.
-        let parent = merged(&ad, &[path_property(&ad, &[0]), path_property(&ad, &[1])]);
-        let child = ad.empty_property();
-        assert_eq!(sets_of(&ad, &parent), (vec![], vec![0, 1]));
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(0)));
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(1)));
-        // Values outside the Hall set stay available.
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(2)));
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(3)));
+    fn the_values_above_that_fill_their_variables_are_invalid() {
+        // Two variables above have used 0 and 1 between them, on paths that do not all take
+        // both (a merge kept [1, 1]): A = {1}, S = {0, 1}. Below, any values: the whole scope
+        // has enough of them, and only the side above shows that 0 is used up.
+        let ad = ad(&[dom(4), dom(4), dom(4), dom(4)]);
+        let parent = paths(&ad, &[&[0, 1], &[1, 1]]);
+        assert_eq!(sets_of(&ad, &parent), (vec![1], vec![0, 1]));
+        let child = paths(&ad, &[&[0], &[1], &[2], &[3]]);
+        assert_eq!(accepted_values(&ad, &parent, &child, 2, 4), vec![2, 3]);
     }
 
     #[test]
-    fn the_hall_set_adds_up_the_parent_and_the_child() {
-        let ad = probe();
-        // S_parent = {0}, S_child = {2}: the union has the capacity 2 although neither side does.
-        let parent = merged(&ad, &[path_property(&ad, &[0]), ad.empty_property()]);
-        let child = merged(&ad, &[path_property(&ad, &[2]), ad.empty_property()]);
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(0)));
-        assert!(ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(2)));
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(1)));
+    fn the_values_below_that_fill_their_variables_are_invalid() {
+        // The mirror image: one variable above (any value), two below that use 2 and 3.
+        let ad = ad(&[dom(4), dom(4), dom(4), dom(4)]);
+        let parent = paths(&ad, &[&[0], &[1], &[2], &[3]]);
+        let child = paths(&ad, &[&[2, 3], &[3, 3]]);
+        assert_eq!(accepted_values(&ad, &parent, &child, 1, 4), vec![0, 1]);
     }
 
     #[test]
-    fn the_hall_set_counts_a_shared_value_once() {
-        let ad = probe();
-        // The same value on both sides: |S_parent U S_child| = 1, below the capacity.
-        let parent = merged(&ad, &[path_property(&ad, &[0]), ad.empty_property()]);
-        let child = merged(&ad, &[path_property(&ad, &[0]), ad.empty_property()]);
-        for value in 0..4 {
-            assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(value)));
-        }
+    fn a_side_with_fewer_values_than_variables_has_no_valid_edge() {
+        // Two variables above, and only the value 0 on the paths above (a merge kept [0, 0]).
+        let ad = ad(&[dom(4), dom(4), dom(4), dom(4)]);
+        let parent = paths(&ad, &[&[0, 0]]);
+        let child = paths(&ad, &[&[0], &[1], &[2], &[3]]);
+        assert_eq!(
+            accepted_values(&ad, &parent, &child, 2, 4),
+            Vec::<isize>::new()
+        );
     }
 
     #[test]
-    fn the_hall_set_needs_the_value_to_be_in_the_union() {
-        // Regression guard on the final `&&`: a full capacity does not filter other values. A
-        // union of the right size but a value outside it is valid, and conversely.
-        let ad = probe();
-        let parent = merged(&ad, &[path_property(&ad, &[0]), path_property(&ad, &[1])]);
-        let child = ad.empty_property();
-        assert!(!ad.is_assignment_invalid(&parent, &child, 1, ad.symbol(3)));
+    fn the_hall_set_of_the_other_variables_adds_up_the_parent_and_the_child() {
+        // Neither side is full on its own (three values for two variables), but together they
+        // have 4 values for the 4 other variables: those values are used up, 4 is free.
+        let ad = wide_probe();
+        let parent = paths(&ad, &[&[0, 1], &[1, 2], &[2, 0]]);
+        let child = paths(&ad, &[&[2, 3], &[3, 0], &[0, 2]]);
+        assert_eq!(sets_of(&ad, &parent), (vec![], vec![0, 1, 2]));
+        assert_eq!(sets_of(&ad, &child), (vec![], vec![0, 2, 3]));
+        assert_eq!(accepted_values(&ad, &parent, &child, 2, 5), vec![4]);
+    }
+
+    #[test]
+    fn the_whole_scope_counts_a_value_shared_by_both_sides_once() {
+        // The same three values on both sides: 3 for the 4 other variables, or 4 with the edge
+        // for the 5 of the scope. No edge is valid. Counted twice, they would have been enough.
+        let ad = wide_probe();
+        let side = paths(&ad, &[&[0, 1], &[1, 2], &[2, 0]]);
+        assert_eq!(
+            accepted_values(&ad, &side, &side, 2, 5),
+            Vec::<isize>::new()
+        );
+    }
+
+    #[test]
+    fn values_enough_on_each_side_and_in_the_whole_scope_keep_every_edge() {
+        let ad = wide_probe();
+        let parent = paths(&ad, &[&[0, 1], &[1, 2], &[2, 0]]);
+        let child = paths(&ad, &[&[3, 4], &[4, 0], &[0, 3]]);
+        assert_eq!(
+            accepted_values(&ad, &parent, &child, 2, 5),
+            vec![0, 1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn without_hall_sets_only_the_values_on_every_path_are_invalid() {
+        // The case where the side above is full, and the one where it is too small: without
+        // Hall sets, only A filters.
+        let (problem, vars) = full(&[dom(4), dom(4), dom(4), dom(4)]);
+        let mut ad = AllDifferent::new(vars.clone(), &problem).without_hall_sets();
+        ad.update_variable_ordering(&vars);
+        let child = paths(&ad, &[&[0], &[1], &[2], &[3]]);
+        let full_above = paths(&ad, &[&[0, 1], &[1, 1]]);
+        assert_eq!(
+            accepted_values(&ad, &full_above, &child, 2, 4),
+            vec![0, 2, 3]
+        );
+        let short_above = paths(&ad, &[&[0, 0]]);
+        assert_eq!(
+            accepted_values(&ad, &short_above, &child, 2, 4),
+            vec![1, 2, 3]
+        );
+        assert!(ad.hall_set_bounds.iter().all(|&bounds| bounds == (0, 0)));
     }
 
     #[test]
@@ -1074,6 +1202,87 @@ mod test_all_diff {
             for solution in accepted(&mdd) {
                 assert_eq!(solution[2], 2, "order {order:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_full_prefix_of_the_scope_prunes_at_width_one() {
+        // x0 and x1 take 0 and 1 between them, so x2 and x3 take 2 and 3. At width 1, below x2,
+        // every value 0..4 is on some path, so the whole scope is not short of values: only the
+        // two variables above x2 show that 0 and 1 are used up.
+        let (problem, _) = full(&[dom(2), dom(2), dom(4), dom(4)]);
+        let mdd = compile(problem, vec![0, 1, 2, 3], 1);
+        let values_of_x2: std::collections::BTreeSet<isize> =
+            accepted(&mdd).iter().map(|path| path[2]).collect();
+        assert_eq!(values_of_x2, [2, 3].into_iter().collect());
+    }
+
+    #[test]
+    fn overlapping_scopes_lose_no_solution_and_compile_exactly() {
+        // Random problems with two or three AllDifferent over overlapping scopes and holes in
+        // the domains: every relaxed diagram keeps every solution, the exact one has exactly the
+        // solutions.
+        let mut rng = Lcg(2027);
+        for _ in 0..150 {
+            let n = 3 + rng.below(3) as usize;
+            let domains: Vec<Vec<isize>> = (0..n)
+                .map(|_| {
+                    let mut d: Vec<isize> = (0..5).filter(|_| rng.below(3) != 0).collect();
+                    if d.is_empty() {
+                        d.push(rng.below(5) as isize);
+                    }
+                    d
+                })
+                .collect();
+            let mut scopes: Vec<Vec<usize>> = vec![];
+            for _ in 0..2 + rng.below(2) {
+                let scope: Vec<usize> = (0..n).filter(|_| rng.below(3) != 0).collect();
+                if scope.len() >= 2 {
+                    scopes.push(scope);
+                }
+            }
+            // Every variable in some scope, so that every one has a layer.
+            if scopes.is_empty() {
+                scopes.push((0..n).collect());
+            }
+            for variable in 0..n {
+                if !scopes.iter().any(|scope| scope.contains(&variable)) {
+                    let k = rng.below(scopes.len() as u64) as usize;
+                    scopes[k].push(variable);
+                }
+            }
+            let mut order: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                order.swap(i, rng.below(i as u64 + 1) as usize);
+            }
+            let scope_refs: Vec<&[usize]> = scopes.iter().map(|s| s.as_slice()).collect();
+            let want = expected_all(&domains, &scope_refs);
+            let build = || {
+                let mut problem = Problem::default();
+                let vars: Vec<VariableIndex> = domains
+                    .iter()
+                    .map(|d| problem.add_variable(d.clone()))
+                    .collect();
+                for scope in &scopes {
+                    all_different(&mut problem, scope.iter().map(|&i| vars[i]).collect());
+                }
+                problem
+            };
+            for width in [1usize, 2, 3] {
+                let got = accepted(&compile(build(), order.clone(), width));
+                for solution in &want {
+                    assert!(
+                        got.contains(solution),
+                        "lost {solution:?}: {domains:?} {scopes:?} order {order:?} width {width}"
+                    );
+                }
+            }
+            let exact = compile(build(), order.clone(), usize::MAX);
+            assert_eq!(
+                accepted(&exact),
+                want,
+                "{domains:?} {scopes:?} order {order:?}"
+            );
         }
     }
 

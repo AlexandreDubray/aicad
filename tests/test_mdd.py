@@ -432,7 +432,10 @@ def test_the_pass_limit_is_chosen_at_each_call():
     mdd = ac.Compiler(model).compile(width=6, max_passes=1)
     once = mdd.count()
     mdd.refine(6)  # no limit this time
-    assert mdd.count() < once
+    # The refinement ran again, had the limit of 1 been kept it would have done nothing. It does
+    # not always tighten: with split-then-merge, the merges of a pass can loosen more than its
+    # splits tighten, so only the change is checked.
+    assert mdd.count() != once
 
 
 @pytest.mark.parametrize("bad", [0, -1])

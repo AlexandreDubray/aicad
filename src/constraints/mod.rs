@@ -125,7 +125,7 @@
 //!
 //! | Constraint | State of a node | Merge | Edge removed when | Single state when |
 //! |---|---|---|---|---|
-//! | [`AllDifferent`] | two bitsets of values: taken on all paths, taken on some path | intersection, union | the value is taken on all paths; a Hall set is full | the two sets are equal |
+//! | [`AllDifferent`] | two bitsets of values: taken on all paths, taken on some path | intersection, union | the value is taken on all paths; too few values on some path for the variables above, below, or of the whole scope (pigeonhole, Hall sets) | the two sets are equal |
 //! | [`NotEquals`] | bitset of the values of the first variable (top-down) or of the second (bottom-up), shared by every `NotEquals` on that variable | union | the other side holds only that value | `x` has one value, or `y` is assigned |
 //! | [`Sum`] | interval of the sums | smallest min, largest max | the target is out of the interval (bounds only) | the interval is a point |
 //! | [`Among`] | interval of the counts of values of a set | smallest min, largest max | the bounds are out of the interval (bounds only) | the interval is a point |

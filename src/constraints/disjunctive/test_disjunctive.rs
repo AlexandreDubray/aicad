@@ -1101,7 +1101,8 @@ fn the_precedences_of_a_merged_node_are_a_relaxation() {
     let spec = vec![(0, 99, 1), (0, 99, 1), (0, 99, 1), (0, 99, 1)];
     let c = disj_prec(&spec, &vec![(2, 0)]);
     let above = merged(&c, &[top_down(&c, &[2]), top_down(&c, &[1])]);
-    let below = bottom_up(&c, &[3]);
+    // Two jobs below, as there are two layers below: one job would leave too few of them.
+    let below = bottom_up(&c, &[3, 1]);
     assert!(!c.is_assignment_invalid(&above, &below, 1, c.symbol(0)));
 }
 
@@ -1552,13 +1553,15 @@ fn a_node_that_mixes_last_jobs_uses_the_smallest_setup(mode: SetupRelaxation) {
     let setup = vec![vec![0, 0, 6], vec![0, 0, 2], vec![0, 0, 0]];
     let c = disj_setup(mode, &spec, &vec![], &setup);
     let above = merged(&c, &[top_down(&c, &[0]), top_down(&c, &[1])]);
-    let below = c.empty_property_backward();
+    // Below: the job that was not placed above, 1 or 0.
+    let below = merged(&c, &[bottom_up(&c, &[1]), bottom_up(&c, &[0])]);
     assert!(!c.is_assignment_invalid(&above, &below, 1, c.symbol(2)));
     // With the setup after 1 raised to 3, it would be late whatever came before.
     let setup = vec![vec![0, 0, 6], vec![0, 0, 3], vec![0, 0, 0]];
     let c = disj_setup(mode, &spec, &vec![], &setup);
     let above = merged(&c, &[top_down(&c, &[0]), top_down(&c, &[1])]);
-    assert!(c.is_assignment_invalid(&above, &c.empty_property_backward(), 1, c.symbol(2)));
+    let below = merged(&c, &[bottom_up(&c, &[1]), bottom_up(&c, &[0])]);
+    assert!(c.is_assignment_invalid(&above, &below, 1, c.symbol(2)));
     // The exact nodes know the setup: after job 0 it is late, after job 1 it is not.
     let c = disj_setup(
         mode,

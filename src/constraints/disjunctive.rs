@@ -165,8 +165,9 @@
 //! An edge with job $j$, between a parent with earliest completion $e$ and a child with latest
 //! start $l$, is removed in three cases:
 //!
-//! 1. the [`AllDifferent`] test says so: $j$ is on all the paths above or below, or the jobs on
-//!    some path above and below form a full Hall set;
+//! 1. the [`AllDifferent`] test says so: $j$ is on all the paths above or below, or there are
+//!    too few jobs on some path above, below, or through the edge for the positions of the
+//!    sequence (pigeonhole and Hall sets);
 //! 2. the jobs that could still be placed are not enough: $|S_{parent} \cup S_{child} \cup \{j\}| < n$,
 //!    so some job is on no path through the edge, while every job has to be placed;
 //! 3. the time windows cannot be met: the job ends, at best, after the latest moment it may end:
