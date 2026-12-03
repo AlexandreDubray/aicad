@@ -136,7 +136,7 @@
 //! repeat
 //!     for each layer 1 .. last - 1 that has fewer than max_width nodes
 //!         pick a splittable node of the layer with the select heuristic; skip the layer if none
-//!         split it                          (one exact node per incoming edge)
+//!         split it                          (one node per class of incoming edges)
 //!         propagate the change              (update_top_down, then update_bottom_up)
 //!         collapse                          (exact merge of identical nodes)
 //!         merge_layer                       (lossy merge down to max_width nodes)
@@ -164,10 +164,34 @@
 //! and the relaxed flags computed from them with them: without settling, a diagram whose only path
 //! is a solution could keep relaxed nodes, and its exact path would not be found.
 //!
+//! ### Splitting up to the width
+//!
+//! The loop above is [`SplitHeuristic::ThenMerge`], the default. With
+//! [`SplitHeuristic::UpToWidth`], a split gives a node only to as many classes of incoming edges
+//! as the layer has room for, chosen by the [`KeepHeuristic`]; the other classes stay on the split
+//! node, which becomes their relaxed remainder (`split_node_up_to`). Nothing is merged, so the
+//! body of the loop becomes:
+//!
+//! ```text
+//!     for each layer 1 .. last - 1
+//!         if the layer has more than max_width nodes (a smaller width than before): merge_layer
+//!         while the layer has fewer than max_width nodes and a splittable node
+//!             split it up to the room of the layer
+//!             propagate the change, collapse, repair
+//!             stop the layer if the split added no node
+//!         update the relaxed flags of the layer
+//! ```
+//!
+//! A new node holds one class, so it is not splittable: each split either fills the layer or
+//! leaves the split node with fewer classes, and the inner loop ends. On wide layers this avoids
+//! making hundreds of nodes that `merge_layer` would fold straight back (on gcol200-10 at width
+//! 100, about 930 per split), and it gives a different diagram. With room for every class it
+//! splits as `ThenMerge` does, and with `max_width = usize::MAX` both give the exact diagram.
+//!
 //! [`Compiler::refine_with`] and [`Compiler::refine_until`] also take limits on time and on the
 //! number of nodes, and a function asked whether to stop (see [`CompileLimits`]). They are
-//! checked after each layer of a sweep and after each propagation pass of `settle`, the points
-//! where the diagram is consistent. A refinement that stops there updates the relaxed flags of
+//! checked after each layer of a sweep (and after each split of a layer, with `UpToWidth`) and
+//! after each propagation pass of `settle`, the points where the diagram is consistent. A refinement that stops there updates the relaxed flags of
 //! the layers it did not reach, then hands the diagram over as one that ran to its end would: a
 //! valid relaxation, cleaned.
 //!
@@ -377,6 +401,8 @@ pub struct Compiler {
     merge_heuristic: MergeHeuristic,
     /// Heuristic to select nodes to split
     select_heuristic: SelectHeuristic,
+    /// How a node is split: every class then a merge, or up to the room of the layer
+    split_heuristic: SplitHeuristic,
 }
 
 /// A list per layer of the diagram.
@@ -434,6 +460,7 @@ impl Compiler {
             ordering,
             merge: merge_heuristic,
             selection: select_heuristic,
+            split: split_heuristic,
         } = heuristic;
         merge_heuristic.check(&problem);
         let mut constraints = constraints
@@ -477,6 +504,7 @@ impl Compiler {
             neighbours: Vec::new(),
             merge_heuristic,
             select_heuristic,
+            split_heuristic,
         };
         compiler.mdd.order = order;
         compiler.build_width_one_diagram();

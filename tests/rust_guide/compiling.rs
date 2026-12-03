@@ -101,6 +101,7 @@ fn the_heuristics_change_the_size_not_the_solutions() {
         ordering: OrderingHeuristic::MinDomMaxLinked,
         merge: MergeHeuristic::StateSimilarity,
         selection: SelectHeuristic::Greedy,
+        ..CompilationHeuristic::default()
     };
     let mut compiler = Compiler::new(problem.clone(), auto, &constraints);
     compiler.refine(usize::MAX, usize::MAX);

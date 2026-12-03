@@ -292,6 +292,8 @@ def test_compile_argument_errors():
         ac.Compiler(m).compile(width=0)
     with pytest.raises(ValueError):
         ac.Compiler(m, merge="nope")
+    with pytest.raises(ValueError, match="then_merge"):
+        ac.Compiler(m, split="nope")
     with pytest.raises(ValueError):
         ac.Compiler(m, order="nope")
     with pytest.raises(ac.ModelError):
@@ -304,6 +306,18 @@ def test_compile_argument_errors():
 def test_merge_heuristics_run(merge):
     m = latin_3x3()
     assert ac.Compiler(m, merge=merge).compile(width=2).count() >= 12
+
+
+@pytest.mark.parametrize("split", ["then_merge", "most_parents", "spread_states"])
+def test_split_heuristics_are_sound_and_exact_without_a_width(split):
+    m = latin_3x3()
+    compiler = ac.Compiler(m, split=split)
+    relaxed = compiler.compile(width=2)
+    assert relaxed.count() >= 12
+    assert max(relaxed.widths) <= 2
+    relaxed.refine()
+    assert relaxed.is_exact and relaxed.count() == 12
+    assert compiler.compile().count() == 12
 
 
 def two_of_four_constrained():

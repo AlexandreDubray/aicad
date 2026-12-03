@@ -72,6 +72,19 @@ tighter or looser diagrams. `MostLikely` carries the probability of every value 
 :end-before: // [docs:end merge]
 ```
 
+The split heuristic says what a split does when its layer cannot hold a node for every class of
+incoming edges (the edges that bring the same states). `ThenMerge`, the default, gives every class a
+node and merges the layer back to the width. `UpToWidth` gives a node only to as many classes as the
+layer has room for, chosen by a `KeepHeuristic` (the classes with the most incoming edges, or
+classes spread over the range of states), and leaves the others on the node that was split. It
+merges nothing, which is much faster on wide layers, and gives another diagram.
+
+```{literalinclude} ../../tests/rust_guide/relaxing.rs
+:language: rust
+:start-after: // [docs:start split]
+:end-before: // [docs:end split]
+```
+
 ## Solutions and proofs from relaxed diagrams
 
 An exact diagram decides the problem: it has a solution or it is unsatisfiable. A relaxed one

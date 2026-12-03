@@ -40,6 +40,7 @@ use rand::rngs::StdRng;
 use crate::destroy::{DestroyKind, DestroyOperator};
 use crate::mdd::CompileLimits;
 use crate::mdd::arena::MddCompilationConfig;
+use crate::mdd::heuristics::SplitHeuristic;
 use crate::modelling::Problem;
 use crate::modelling::Solution;
 use crate::neural::consformer::{ConsFormer, ConsFormerBatch, ConsFormerConfig};
@@ -443,11 +444,14 @@ pub struct NeuralRelaxedMddSearchConfig {
     /// Temperature of the softmax that turns the logits of the network into the weights of the
     /// values: above 1 it softens them, below 1 it sharpens them. Positive and finite.
     pub temperature: f64,
+    /// How the refinement that compiles each relaxed MDD splits nodes (see [`SplitHeuristic`]).
+    pub split: SplitHeuristic,
 }
 
 impl Default for NeuralRelaxedMddSearchConfig {
     /// The related destroy operator, freeing every variable: each step draws a whole path of the
-    /// diagram by the network's probabilities, at temperature 1.
+    /// diagram by the network's probabilities, at temperature 1. The diagrams are refined to the fix
+    /// point with [`SplitHeuristic::ThenMerge`].
     fn default() -> Self {
         Self {
             destroy_kind: DestroyKind::Related,
@@ -456,6 +460,7 @@ impl Default for NeuralRelaxedMddSearchConfig {
             max_passes: usize::MAX,
             compile_limits: CompileLimits::new(),
             temperature: 1.0,
+            split: SplitHeuristic::ThenMerge,
         }
     }
 }
@@ -500,7 +505,8 @@ where
                 device,
                 batch: PhantomData,
             },
-            repair: RelaxedMddRepair::new(config.width, config.max_passes, config.compile_limits),
+            repair: RelaxedMddRepair::new(config.width, config.max_passes, config.compile_limits)
+                .with_split(config.split),
             temperature: config.temperature,
         }
     }

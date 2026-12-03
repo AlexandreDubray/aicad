@@ -1,6 +1,7 @@
 //! `Compiler::refine`: the sweeps that split nodes, the settling, and the exactness flags.
 
 use super::*;
+use crate::mdd::heuristics::split::spread_ranks;
 
 /// What one sweep of `refine` did: whether it split a node, and whether it had to merge nodes
 /// that were not equivalent.
@@ -171,18 +172,52 @@ impl Compiler {
         let select_heuristic = self.select_heuristic;
         let last = self.mdd.nodes.len() - 1;
         for layer in 1..last {
-            // Inactive nodes of previous splits are dropped once per sweep, so the width check
-            // counts the active ones.
-            if self.mdd.number_active_nodes_in_layer(layer) != max_width
-                && let Some(node) = select_heuristic.select_node(self, layer)
-            {
-                sweep.split = true;
-                sweep.merged_lossily |= self.refine_layer(node, max_width)?;
+            let mut stopped_in_layer = None;
+            match self.split_heuristic {
+                SplitHeuristic::ThenMerge => {
+                    // Inactive nodes of previous splits are dropped once per sweep, so the width
+                    // check counts the active ones.
+                    if self.mdd.number_active_nodes_in_layer(layer) != max_width
+                        && let Some(node) = select_heuristic.select_node(self, layer)
+                    {
+                        sweep.split = true;
+                        sweep.merged_lossily |= self.refine_layer(node, max_width)?;
+                    }
+                }
+                SplitHeuristic::UpToWidth(keep) => {
+                    // A layer wider than the width (a refinement to a smaller width than before)
+                    // cannot be shrunk by splitting: it is merged down first.
+                    if self.mdd.number_active_nodes_in_layer(layer) > max_width {
+                        sweep.merged_lossily |= self.merge_down(layer, max_width)?;
+                    }
+                    // Split while the layer has room. A split that adds no node (its new nodes
+                    // removed or collapsed by the propagation) ends the layer for this sweep.
+                    loop {
+                        let active = self.mdd.number_active_nodes_in_layer(layer);
+                        if active >= max_width {
+                            break;
+                        }
+                        let Some(node) = select_heuristic.select_node(self, layer) else {
+                            break;
+                        };
+                        sweep.split = true;
+                        self.split_up_to_width(node, max_width - active, keep)?;
+                        // Between two splits the diagram is consistent too.
+                        stopped_in_layer = budget.exceeded(self.mdd.active_nodes);
+                        if stopped_in_layer.is_some()
+                            || self.mdd.number_active_nodes_in_layer(layer) <= active
+                        {
+                            break;
+                        }
+                    }
+                }
             }
             self.update_exactness(layer);
             // Between two layers the diagram is consistent: the place to stop. The flags of the
             // layers below are then brought up to date as the rest of the sweep would have.
-            if let Some(reason) = budget.exceeded(self.mdd.active_nodes) {
+            if let Some(reason) =
+                stopped_in_layer.or_else(|| budget.exceeded(self.mdd.active_nodes))
+            {
                 sweep.stopped = Some(reason);
                 for below in layer + 1..last {
                     self.update_exactness(below);
@@ -229,6 +264,179 @@ impl Compiler {
         // the layer now and give that memory back.
         self.compact_around(layer);
         Some(merged_lossily)
+    }
+
+    /// Merges `layer` down to `max_width` nodes with the merge heuristic, repairs and compacts it.
+    /// Returns whether it merged anything, or `None` if the diagram turned out to be
+    /// unsatisfiable (it is then cleared).
+    pub(super) fn merge_down(&mut self, layer: usize, max_width: usize) -> Option<bool> {
+        let merged = self.merge_layer(layer, max_width);
+        let merged_lossily = !merged.is_empty();
+        self.repair_after_merges(&merged);
+        if self.lost_root_or_sink() {
+            self.unsat();
+            return None;
+        }
+        self.compact_around(layer);
+        Some(merged_lossily)
+    }
+
+    /// The split of [`SplitHeuristic::UpToWidth`]: splits `node` with room for `room` more nodes
+    /// in its layer (see [`Compiler::split_node_up_to`]), propagates the change, collapses the
+    /// layer and compacts it. Returns `None` if the diagram turned out to be unsatisfiable (it is
+    /// then cleared).
+    pub(super) fn split_up_to_width(
+        &mut self,
+        node: NodeIndex,
+        room: usize,
+        keep: KeepHeuristic,
+    ) -> Option<()> {
+        let layer = node.layer();
+        let nodes = self.split_node_up_to(node, room, keep);
+        for &node in &nodes {
+            self.mdd[node].set_property_flag();
+        }
+        let deepest_touched = self.update_top_down(layer);
+        for &node in &nodes {
+            self.mdd[node].set_property_flag();
+        }
+        self.update_bottom_up(deepest_touched);
+        if self.lost_root_or_sink() {
+            self.unsat();
+            return None;
+        }
+        let merged = self.collapse(layer);
+        self.repair_after_merges(&merged);
+        if self.lost_root_or_sink() {
+            self.unsat();
+            return None;
+        }
+        self.compact_around(layer);
+        Some(())
+    }
+
+    /// Splits `node` with room for `room` more nodes in its layer, and returns the nodes it leaves
+    /// (the original first). Its parent edges are grouped into classes by the properties they
+    /// bring, as [`Compiler::split_node`] does. If every class but the first fits in the room,
+    /// each of them gets a new node, as in `split_node`. Otherwise `room` classes, chosen by
+    /// `keep`, get a new node, and the others stay on `node`, which becomes their relaxed
+    /// remainder. A new node gets a copy of every active child edge of `node`; the parent edges of
+    /// its class are moved onto it. The properties of the new nodes and of `node` are not
+    /// recomputed here: the caller flags them and propagates.
+    pub(super) fn split_node_up_to(
+        &mut self,
+        node: NodeIndex,
+        room: usize,
+        keep: KeepHeuristic,
+    ) -> Vec<NodeIndex> {
+        let layer = node.layer();
+        let parent_edges: Vec<EdgeIndex> = self.mdd.active_parents(node).collect();
+        // The classes, in the order of their first edge, each with its edges in order.
+        let mut classes: Vec<Vec<EdgeIndex>> = vec![];
+        let mut by_hash = FxHashMap::<u64, Vec<usize>>::default();
+        for &edge in &parent_edges {
+            let hash = self.through_edge_hash(edge, layer);
+            let candidates = by_hash.get(&hash).cloned().unwrap_or_default();
+            let existing = candidates
+                .into_iter()
+                .find(|&class| self.same_through_edge(classes[class][0], edge, layer));
+            match existing {
+                Some(class) => classes[class].push(edge),
+                None => {
+                    by_hash.entry(hash).or_default().push(classes.len());
+                    classes.push(vec![edge]);
+                }
+            }
+        }
+        let mut nodes = vec![node];
+        if classes.len() < 2 || room == 0 {
+            return nodes;
+        }
+        let moved: Vec<usize> = if classes.len() - 1 <= room {
+            (1..classes.len()).collect()
+        } else {
+            let mut chosen = match keep {
+                KeepHeuristic::MostParents => {
+                    let mut order: Vec<usize> = (0..classes.len()).collect();
+                    // Stable: the earlier class first on a tie.
+                    order.sort_by_key(|&class| std::cmp::Reverse(classes[class].len()));
+                    order.truncate(room);
+                    order
+                }
+                KeepHeuristic::SpreadStates => {
+                    let ranking = self.rank_classes(&classes, layer);
+                    spread_ranks(classes.len(), room)
+                        .into_iter()
+                        .map(|rank| ranking[rank])
+                        .collect()
+                }
+            };
+            chosen.sort_unstable();
+            chosen
+        };
+        let outgoing: Vec<(NodeIndex, ValueIndex)> = self
+            .mdd
+            .active_children(node)
+            .map(|edge| (self.mdd[edge].to(), self.mdd[edge].assignment()))
+            .collect();
+        for class in moved {
+            let new_node = self.add_node(layer);
+            nodes.push(new_node);
+            for &(child, value) in &outgoing {
+                self.add_edge(layer, new_node, child, value);
+            }
+            for &edge in &classes[class] {
+                let from = self.mdd[edge].from();
+                let value = self.mdd[edge].assignment();
+                self.add_edge(layer - 1, from, new_node, value);
+                self.mdd.deactivate_edge(edge);
+            }
+        }
+        let kept: Vec<EdgeIndex> = self.mdd.active_parents(node).collect();
+        self.mdd[node].keep_only_parent_edges(&kept);
+        nodes
+    }
+
+    /// The classes of parent edges of a node of `layer` (each given by its edges, the first
+    /// standing for all), ranked as [`MergeHeuristic::StateSimilarity`] ranks nodes: by the keys
+    /// of the top-down properties they bring, lexicographically, the earlier class first on a tie.
+    /// Their bottom-up properties are left out: they are those of the node for every class.
+    fn rank_classes(&mut self, classes: &[Vec<EdgeIndex>], layer: usize) -> Vec<usize> {
+        let keys: Vec<Vec<f64>> = classes
+            .iter()
+            .map(|class| {
+                let mut key = vec![];
+                self.through_edge_keys(class[0], layer, &mut key);
+                key
+            })
+            .collect();
+        let mut ranking: Vec<usize> = (0..classes.len()).collect();
+        ranking.sort_by(|&a, &b| {
+            keys[a]
+                .iter()
+                .zip(&keys[b])
+                .map(|(x, y)| x.total_cmp(y))
+                .find(|order| order.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        ranking
+    }
+
+    /// Appends to `out` the keys of the merge heuristic of the top-down properties that the parent
+    /// edge `edge` brings to a node of `layer`, in the order of `order_keys` (a shared property
+    /// once).
+    fn through_edge_keys(&mut self, edge: EdgeIndex, layer: usize, out: &mut Vec<f64>) {
+        for kind in &mut self.groups {
+            group!(mut kind, |group| group
+                .through_edge(&self.mdd, edge, layer, false));
+        }
+        for key in &self.order_keys[layer] {
+            if key.properties == KeyedProperties::BottomUp {
+                continue;
+            }
+            group!(&self.groups[key.group], |group| group
+                .push_scratch_order_key(layer, key.live, out));
+        }
     }
 
     /// Decides whether `refine` goes on after a sweep that split something (`split`), given

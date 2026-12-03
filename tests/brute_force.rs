@@ -474,6 +474,7 @@ fn failures(
         ordering,
         merge: setting.merge.clone(),
         selection: SelectHeuristic::Greedy,
+        ..CompilationHeuristic::default()
     };
     let mut compiler = Compiler::new(problem.clone(), heuristic, constraints);
     compiler.refine(setting.width, setting.passes);

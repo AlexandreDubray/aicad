@@ -53,6 +53,7 @@ mod tests {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::LessRelaxed,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &[c],
         )

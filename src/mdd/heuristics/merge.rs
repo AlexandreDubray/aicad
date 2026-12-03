@@ -426,6 +426,7 @@ mod tests {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: heuristic,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &[all_different, counted],
         )

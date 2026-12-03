@@ -93,6 +93,12 @@ class PySelectHeuristic:
     Greedy: "PySelectHeuristic"
 
 @final
+class PySplitHeuristic:
+    ThenMerge: "PySplitHeuristic"
+    MostParents: "PySplitHeuristic"
+    SpreadStates: "PySplitHeuristic"
+
+@final
 class Compiler:
     def __new__(cls, problem: PyProblem) -> "Compiler": ...
     def compile(
@@ -105,6 +111,7 @@ class Compiler:
         max_passes: Optional[int] = ...,
         time_limit: Optional[float] = ...,
         node_limit: Optional[int] = ...,
+        pysplit: PySplitHeuristic = ...,
     ) -> "PyMdd": ...
     def number_variables(self) -> int: ...
     def number_constraints(self) -> int: ...
@@ -352,6 +359,7 @@ class PySearch:
             "compile_time_limit",
             "compile_node_limit",
             "temperature",
+            "split",
         )
         @property
         def destroy_kind(self) -> PyDestroyKind: ...
@@ -367,6 +375,8 @@ class PySearch:
         def compile_node_limit(self) -> Optional[int]: ...
         @property
         def temperature(self) -> float: ...
+        @property
+        def split(self) -> PySplitHeuristic: ...
         def __new__(
             cls,
             destroy_kind: PyDestroyKind,
@@ -376,6 +386,7 @@ class PySearch:
             compile_time_limit: Optional[float],
             compile_node_limit: Optional[int],
             temperature: float,
+            split: PySplitHeuristic,
         ) -> "PySearch.NeuralRelaxedMdd": ...
 
 @final

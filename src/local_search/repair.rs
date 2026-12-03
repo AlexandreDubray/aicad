@@ -80,7 +80,7 @@ use super::Proved;
 use crate::bp::{BpRounds, belief_propagation};
 use crate::mdd::arena::{MddCompilationConfig, compile_constraints};
 use crate::mdd::heuristics::{
-    CompilationHeuristic, MergeHeuristic, OrderingHeuristic, SelectHeuristic,
+    CompilationHeuristic, MergeHeuristic, OrderingHeuristic, SelectHeuristic, SplitHeuristic,
 };
 use crate::mdd::{CompileLimits, CompiledConstraint, Compiler, Mdd, MddArena};
 use crate::modelling::{ConstraintIndex, Problem, ValueIndex, VariableIndex};
@@ -175,6 +175,9 @@ pub struct RelaxedMddRepair {
     /// Bounds the compilation of each diagram. One that reaches a limit keeps the diagram built so
     /// far, a valid relaxation: see [`CompileLimits`].
     pub limits: CompileLimits,
+    /// How the refinement splits nodes (see [`SplitHeuristic`]); [`SplitHeuristic::ThenMerge`]
+    /// unless [`with_split`](Self::with_split) says otherwise.
+    pub split: SplitHeuristic,
 }
 
 impl RelaxedMddRepair {
@@ -197,7 +200,14 @@ impl RelaxedMddRepair {
             width,
             max_passes,
             limits,
+            split: SplitHeuristic::ThenMerge,
         }
+    }
+
+    /// The same repair, compiling its diagrams with the split heuristic `split`.
+    pub fn with_split(mut self, split: SplitHeuristic) -> Self {
+        self.split = split;
+        self
     }
 
     /// The relaxed MDD of `problem`.
@@ -209,6 +219,7 @@ impl RelaxedMddRepair {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::StateSimilarity,
                 selection: SelectHeuristic::Greedy,
+                split: self.split,
             },
             &constraints,
         );

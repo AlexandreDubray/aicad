@@ -33,7 +33,7 @@ from typing import Any, List, Optional, Sequence, Union, overload
 from . import _core
 from ._runtime import require_learning, set_seed
 from .learning import Checkpoint
-from .mdd import CompileLimits, _passes
+from .mdd import CompileLimits, _passes, _split_heuristic
 from .model import Model
 
 __all__ = [
@@ -371,6 +371,9 @@ class NeuralRelaxedMddSearch(_LocalSearch):
         max_passes: The most passes of the refinement that compiles each diagram, as in
             :meth:`aicad.Compiler.compile`; ``None`` refines to the fix point. The later passes
             tighten a diagram little for what they cost.
+        split: How the refinement that compiles each diagram splits nodes, as the ``split`` of
+            :class:`aicad.Compiler`: ``"then_merge"`` (the default), ``"most_parents"`` or
+            ``"spread_states"``.
         compile_limits: Bounds the compilation of each diagram (:class:`aicad.CompileLimits`).
             A compilation that reaches a limit keeps the diagram built so far, still a valid
             relaxation, and the search uses it. The compilation time counts in the ``runtime``
@@ -387,6 +390,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
     max_passes: Optional[int] = None
     compile_limits: Optional[CompileLimits] = None
     batch_size: Optional[int] = None
+    split: str = "then_merge"
 
     name = "neural-relaxed-mdd"
 
@@ -397,6 +401,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
             raise ValueError(f"width must be an integer of at least 1, got {self.width!r}")
         _check_temperature(self.temperature)
         _passes(self.max_passes)
+        _split_heuristic(self.split)
         if self.compile_limits is not None and not isinstance(self.compile_limits, CompileLimits):
             raise TypeError(
                 f"compile_limits must be a CompileLimits, got {type(self.compile_limits).__name__}"
@@ -415,6 +420,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
             compile_time_limit=None if limits is None else limits.time_limit,
             compile_node_limit=None if limits is None else limits.node_limit,
             temperature=float(self.temperature),
+            split=_split_heuristic(self.split),
         )
 
 

@@ -1072,6 +1072,15 @@ impl<C: Propagator> Group<C> {
         }
     }
 
+    /// Appends to `out` the keys of the top-down property of the `live`-th stored member of
+    /// `layer` (in `live_members`) as [`Group::through_edge`] wrote it into the scratch row.
+    pub(super) fn push_scratch_order_key(&self, layer: usize, live: usize, out: &mut Vec<f64>) {
+        let LiveMember {
+            member, top_down, ..
+        } = self.live_members[layer][live];
+        self.propagators[member as usize].push_order_key(&self.scratch[top_down as usize], out);
+    }
+
     /// Moves, in both directions of `layer`, the row of every node at `index` to `remap[index]`,
     /// which keeps the order (`remap[index] <= index`), and drops the rows of the nodes that
     /// `remap` leaves out. `kept` is the number of rows left.

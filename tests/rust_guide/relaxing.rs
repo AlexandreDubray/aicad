@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use aicad::constraints::all_different;
 use aicad::mdd::Compiler;
-use aicad::mdd::heuristics::{CompilationHeuristic, MergeHeuristic, OrderingHeuristic};
+use aicad::mdd::heuristics::{
+    CompilationHeuristic, KeepHeuristic, MergeHeuristic, OrderingHeuristic, SplitHeuristic,
+};
 use aicad::modelling::{ConstraintIndex, Problem};
 
 use crate::compiling::{latin_square, sample_assignment, widths};
@@ -146,6 +148,34 @@ fn the_merge_heuristic_changes_how_tight_a_relaxation_is() {
         println!("{name}: {} paths", compiler.mdd().count_solutions());
     }
     // [docs:end merge]
+}
+
+#[test]
+fn the_split_heuristic_changes_how_a_layer_is_filled() {
+    // [docs:start split]
+    let (problem, grid) = latin_square(4);
+    let constraints: Vec<_> = problem.iter_constraints().collect();
+    let problem = Arc::new(problem);
+    let column_major: Vec<usize> = (0..4)
+        .flat_map(|j| (0..4).map(move |i| (i, j)))
+        .map(|(i, j)| grid[i][j].0)
+        .collect();
+
+    for split in [
+        SplitHeuristic::ThenMerge,
+        SplitHeuristic::UpToWidth(KeepHeuristic::MostParents),
+        SplitHeuristic::UpToWidth(KeepHeuristic::SpreadStates),
+    ] {
+        let heuristic = CompilationHeuristic {
+            ordering: OrderingHeuristic::Custom(column_major.clone()),
+            split,
+            ..CompilationHeuristic::default()
+        };
+        let mut compiler = Compiler::new(problem.clone(), heuristic, &constraints);
+        compiler.refine(4, usize::MAX);
+        println!("{split:?}: {} paths", compiler.mdd().count_solutions());
+    }
+    // [docs:end split]
 }
 
 // [docs:start pigeons]

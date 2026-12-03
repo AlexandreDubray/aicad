@@ -274,6 +274,8 @@ def test_fit_then_solve_with_the_checkpoint(tmp_path, recipe):
         ac.NeuralPriorSearch(ckpt),
         ac.NeuralPriorBPSearch(ckpt.path),
         ac.NeuralRelaxedMddSearch(ckpt, width=2, max_passes=1, temperature=2.0),
+        ac.NeuralRelaxedMddSearch(ckpt, width=2, split="most_parents"),
+        ac.NeuralRelaxedMddSearch(ckpt, width=2, split="spread_states"),
     ):
         results = ac.local_search(test, method, ac.Limits(iterations=30), seed=0)
         assert len(results) == 3

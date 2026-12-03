@@ -33,11 +33,25 @@ _MERGE = {
 }
 
 
+_SPLIT = {
+    "then_merge": _core.PySplitHeuristic.ThenMerge,
+    "most_parents": _core.PySplitHeuristic.MostParents,
+    "spread_states": _core.PySplitHeuristic.SpreadStates,
+}
+
+
 def _merge_heuristic(name: str) -> Any:
     try:
         return _MERGE[name]
     except KeyError:
         raise ValueError(f"merge must be one of {sorted(_MERGE)}, got {name!r}") from None
+
+
+def _split_heuristic(name: str) -> Any:
+    try:
+        return _SPLIT[name]
+    except KeyError:
+        raise ValueError(f"split must be one of {sorted(_SPLIT)}, got {name!r}") from None
 
 
 def _ordering(order: Union[str, Sequence[Union[Var, int]]], model: Model) -> Any:
@@ -149,6 +163,14 @@ class Compiler:
             listing the variables from the first layer to the last.
         merge: How the nodes of a layer that is too wide are merged: ``"state_similarity"``
             (the default), ``"less_relaxed"`` or ``"most_likely"``. Only used by relaxed diagrams.
+        split: How a node is split when its layer cannot hold a node for every class of its
+            parent edges (the edges that bring the same states). ``"then_merge"`` (the default)
+            gives every class a node, then merges the layer back to the width with ``merge``.
+            ``"most_parents"`` and ``"spread_states"`` give a node only to as many classes as the
+            layer has room for, and leave the others on the split node: the classes with the
+            most parent edges, or classes spread over the range of states. They merge nothing,
+            are faster on wide layers, and give a different diagram. Only used by relaxed
+            diagrams.
         constraints: Compile only these constraints, given as positions in ``model.constraints``.
             By default all of them. Only the variables in their scope get a layer.
     """
@@ -159,6 +181,7 @@ class Compiler:
         *,
         order: Union[str, Sequence[Union[Var, int]]] = "auto",
         merge: str = "state_similarity",
+        split: str = "then_merge",
         constraints: Optional[Sequence[int]] = None,
     ) -> None:
         if constraints is not None:
@@ -168,6 +191,7 @@ class Compiler:
         self._model = model.copy()
         self._ordering = _ordering(order, model)
         self._merge = _merge_heuristic(merge)
+        self._split = _split_heuristic(split)
         self._constraints = constraints
         self._native = _core.Compiler(model._native_problem())
 
@@ -225,6 +249,7 @@ class Compiler:
             max_width=_USIZE_MAX if width is None else width,
             pyordering=self._ordering,
             pymerge=self._merge,
+            pysplit=self._split,
             max_passes=max_passes,
             **_limit_arguments(limits),
         )

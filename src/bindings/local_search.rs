@@ -15,6 +15,7 @@ use crate::local_search::{
 };
 use crate::modelling::{Problem, Solution, Status};
 
+use super::heuristics::PySplitHeuristic;
 use super::problem::PyProblem;
 
 #[pyclass(from_py_object)]
@@ -144,8 +145,9 @@ pub enum PySearch {
     },
     /// A trained network whose probabilities weight the paths of a relaxed MDD of the problem, of
     /// at most `width` nodes per layer, compiled in at most `max_passes` passes (`None`: to the
-    /// fix point) and within `compile_time_limit` seconds and `compile_node_limit` nodes; the
-    /// logits are softened by `temperature`. Needs the `learning` feature to run.
+    /// fix point), splitting nodes as `split` says, and within `compile_time_limit` seconds and
+    /// `compile_node_limit` nodes; the logits are softened by `temperature`. Needs the `learning`
+    /// feature to run.
     NeuralRelaxedMdd {
         destroy_kind: PyDestroyKind,
         destroy_fraction: f64,
@@ -154,6 +156,7 @@ pub enum PySearch {
         compile_time_limit: Option<f64>,
         compile_node_limit: Option<usize>,
         temperature: f64,
+        split: PySplitHeuristic,
     },
 }
 
@@ -211,6 +214,7 @@ impl TryFrom<&PySearch> for SearchConfig {
                 compile_time_limit,
                 compile_node_limit,
                 temperature,
+                split,
             } => {
                 if *width == 0 || *max_passes == Some(0) {
                     return Err("width and max_passes must be at least 1".to_string());
@@ -230,6 +234,7 @@ impl TryFrom<&PySearch> for SearchConfig {
                         *compile_node_limit,
                     )?,
                     temperature: *temperature,
+                    split: (*split).into(),
                 })
             }
             #[cfg(not(feature = "learning"))]

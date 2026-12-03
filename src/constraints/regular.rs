@@ -1401,6 +1401,7 @@ mod test_regular {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::LessRelaxed,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &constraints,
         );

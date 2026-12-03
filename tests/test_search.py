@@ -144,7 +144,8 @@ def test_a_destroy_unit_must_hold_variables_of_the_model():
 @needs_learning
 def test_relaxed_mdd_search_option_validation(tmp_path):
     for bad in ({"width": 0}, {"width": True}, {"max_passes": 0}, {"temperature": 0},
-                {"temperature": float("inf")}, {"destroy": "nope"}, {"destroy_fraction": 0}):
+                {"temperature": float("inf")}, {"destroy": "nope"}, {"destroy_fraction": 0},
+                {"split": "nope"}):
         with pytest.raises(ValueError):
             ac.NeuralRelaxedMddSearch(tmp_path, **bad)
     with pytest.raises(TypeError):

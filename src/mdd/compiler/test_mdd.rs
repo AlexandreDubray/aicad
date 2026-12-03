@@ -49,6 +49,7 @@ pub fn compile_with_ordering(
             ordering,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -115,6 +116,7 @@ pub fn mdd_creation() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -169,6 +171,7 @@ pub fn min_dom_max_linked_repairs_order_for_regular_constraints() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -207,6 +210,7 @@ pub fn conflicting_regular_orderings_panics_with_a_clear_message() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -227,6 +231,7 @@ pub fn merge_nodes_merges_children_that_collide_on_the_same_label() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -271,6 +276,7 @@ pub fn incremental_refine_matches_full_recompute_on_all_different() {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::LessRelaxed,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &constraints,
         );
@@ -316,6 +322,7 @@ pub fn merging_follows_nodes_absorbed_earlier_in_the_same_cascade() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::StateSimilarity,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -363,6 +370,7 @@ pub fn merged_relaxed_mdd_still_contains_every_true_all_different_solution() {
                     ordering: OrderingHeuristic::MinDomMaxLinked,
                     merge: MergeHeuristic::LessRelaxed,
                     selection: SelectHeuristic::Greedy,
+                    ..CompilationHeuristic::default()
                 },
                 &constraints,
             );
@@ -420,6 +428,7 @@ pub fn state_similarity_merge_caps_width_and_stays_sound_for_gcc() {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::StateSimilarity,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &constraints,
         );
@@ -467,6 +476,7 @@ pub fn count_solutions_matches_brute_force_when_exact() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -503,6 +513,7 @@ pub fn count_solutions_is_zero_when_unsat() {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -531,6 +542,7 @@ pub fn count_solutions_upper_bounds_the_true_count_under_relaxed_width() {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::StateSimilarity,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &constraints,
         );
@@ -565,6 +577,7 @@ fn all_different_compiler(n: usize) -> Compiler {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::StateSimilarity,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     )
@@ -969,6 +982,7 @@ fn merging_does_not_read_removed_edges() {
             ordering: OrderingHeuristic::Custom(vec![2, 1, 0]),
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );
@@ -1036,6 +1050,7 @@ fn unsatisfiable() -> Compiler {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     )
@@ -1083,6 +1098,7 @@ fn the_root_and_the_sink_stay_alone_in_their_layer_at_every_width() {
                 ordering: OrderingHeuristic::MinDomMaxLinked,
                 merge: MergeHeuristic::LessRelaxed,
                 selection: SelectHeuristic::Greedy,
+                ..CompilationHeuristic::default()
             },
             &constraints,
         );
@@ -1119,6 +1135,7 @@ fn five_different_variables() -> Compiler {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &[constraint],
     )
@@ -1166,6 +1183,7 @@ fn a_solution_names_the_variables_in_the_branching_order() {
             ordering: OrderingHeuristic::Custom(vec![3, 1]),
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &[constraint],
     );
@@ -1338,6 +1356,7 @@ fn no_schedule_of_refinements_loses_a_solution() {
                         ordering: OrderingHeuristic::MinDomMaxLinked,
                         merge: merge.clone(),
                         selection: SelectHeuristic::Greedy,
+                        ..CompilationHeuristic::default()
                     },
                     &constraints,
                 );
@@ -1459,6 +1478,7 @@ fn two_variables_with(merge: MergeHeuristic) -> Compiler {
             ordering: OrderingHeuristic::MinDomMaxLinked,
             merge,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     )
@@ -1525,6 +1545,7 @@ fn refining_in_several_calls_gives_the_solutions_of_a_single_refinement_for_ever
                     ordering: OrderingHeuristic::MinDomMaxLinked,
                     merge: MergeHeuristic::LessRelaxed,
                     selection: SelectHeuristic::Greedy,
+                    ..CompilationHeuristic::default()
                 },
                 &constraints,
             )
@@ -1776,6 +1797,7 @@ fn the_live_layers_follow_the_scope_layers_of_the_order() {
             ordering: OrderingHeuristic::Custom(vec![3, 1]),
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &[constraint],
     );
@@ -1806,6 +1828,7 @@ fn only_the_live_properties_are_stored() {
             ordering: OrderingHeuristic::Custom(vec![0, 1, 2, 3, 4, 5]),
             merge: MergeHeuristic::LessRelaxed,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &[all_different_constraint, not_equals_constraint],
     );
@@ -2201,6 +2224,7 @@ fn shared_properties_give_the_diagram_of_properties_of_their_own() {
                     ordering: ordering.clone(),
                     merge: merge.clone(),
                     selection: SelectHeuristic::Greedy,
+                    ..CompilationHeuristic::default()
                 };
                 let mut shared = Compiler::new(Arc::clone(&problem), heuristic(), &constraints);
                 let mut own =
@@ -2244,6 +2268,7 @@ fn not_equals_on_one_variable_share_their_columns() {
         ordering: OrderingHeuristic::Custom(vec![0, 1, 2, 3]),
         merge: MergeHeuristic::StateSimilarity,
         selection: SelectHeuristic::Greedy,
+        ..CompilationHeuristic::default()
     };
     let compiler = Compiler::new(Arc::new(problem), heuristic, &constraints);
     let (group, _) = compiler.locate[0];
@@ -2260,4 +2285,311 @@ fn not_equals_on_one_variable_share_their_columns() {
         assert_eq!(group.width_down(3), 2);
         assert_eq!(group.width_up(3), 1);
     });
+}
+
+// ------------------------------------------------------------------------------------------------
+// Splitting up to the width (SplitHeuristic::UpToWidth)
+// ------------------------------------------------------------------------------------------------
+
+/// The three ways to split, for the tests below.
+fn split_heuristics() -> [SplitHeuristic; 3] {
+    [
+        SplitHeuristic::ThenMerge,
+        SplitHeuristic::UpToWidth(KeepHeuristic::MostParents),
+        SplitHeuristic::UpToWidth(KeepHeuristic::SpreadStates),
+    ]
+}
+
+/// A random small problem mixing every kind of constraint the tests can brute-force: NotEquals,
+/// AllDifferent, Sum, Among and Table, over at most 6 variables of at most 4 values.
+fn random_mixed_problem(rng: &mut Lcg) -> Problem {
+    let mut problem = Problem::default();
+    let n = 4 + rng.next(3) as usize;
+    let vars: Vec<VariableIndex> = (0..n)
+        .map(|_| {
+            let size = 2 + rng.next(3) as isize;
+            let shift = rng.next(2) as isize;
+            problem.add_variable((shift..shift + size).collect())
+        })
+        .collect();
+    for i in 0..n {
+        for j in i + 1..n {
+            if rng.next(100) < 25 {
+                not_equals(&mut problem, vars[i], vars[j]);
+            }
+        }
+    }
+    let pick = |rng: &mut Lcg, k: usize| -> Vec<VariableIndex> {
+        let mut chosen: Vec<VariableIndex> = vec![];
+        while chosen.len() < k {
+            let v = vars[rng.next(n as u64) as usize];
+            if !chosen.contains(&v) {
+                chosen.push(v);
+            }
+        }
+        chosen
+    };
+    if rng.next(2) == 0 {
+        let scope = pick(rng, 3);
+        all_different(&mut problem, scope);
+    }
+    let scope = pick(rng, 3);
+    sum(&mut problem, scope, 3 + rng.next(3) as isize);
+    let scope = pick(rng, 4);
+    among(&mut problem, scope, vec![1, 2], 1, 3);
+    let scope = pick(rng, 2);
+    let tuples: Vec<Vec<isize>> = (0..4)
+        .flat_map(|a| (0..4).map(move |b| vec![a, b]))
+        .filter(|t| (t[0] + 2 * t[1]) % 3 != 0)
+        .collect();
+    table(&mut problem, scope, tuples);
+    // Every variable in some scope, so that every one has a layer: a constraint that always holds.
+    among(&mut problem, vars.clone(), vec![0], 0, n);
+    problem
+}
+
+/// Every complete assignment of `problem` that satisfies it, sorted.
+fn brute_force_solutions(problem: &Problem) -> Vec<Vec<isize>> {
+    let mut all: Vec<Vec<isize>> = vec![vec![]];
+    for variable in problem.iter_variables() {
+        let domain: Vec<isize> = problem[variable].iter_domain().collect();
+        all = all
+            .into_iter()
+            .flat_map(|prefix| {
+                domain.iter().map(move |&v| {
+                    let mut next = prefix.clone();
+                    next.push(v);
+                    next
+                })
+            })
+            .collect();
+    }
+    let mut solutions: Vec<Vec<isize>> =
+        all.into_iter().filter(|t| problem.is_solution(t)).collect();
+    solutions.sort();
+    solutions
+}
+
+#[test]
+fn every_split_heuristic_keeps_every_solution_within_the_width() {
+    let mut rng = Lcg(31);
+    for case in 0..40 {
+        let problem = random_mixed_problem(&mut rng);
+        let solutions = brute_force_solutions(&problem);
+        let problem = Arc::new(problem);
+        let constraints: Vec<_> = problem.iter_constraints().collect();
+        for split in split_heuristics() {
+            for merge in [MergeHeuristic::StateSimilarity, MergeHeuristic::LessRelaxed] {
+                let mut compiler = Compiler::new(
+                    Arc::clone(&problem),
+                    CompilationHeuristic {
+                        merge: merge.clone(),
+                        split,
+                        ..CompilationHeuristic::default()
+                    },
+                    &constraints,
+                );
+                for (width, passes) in [(1, 1), (2, 1), (3, usize::MAX), (5, 2), (5, usize::MAX)] {
+                    compiler.refine(width, passes);
+                    let label = format!("case {case}, {split:?}, {merge:?}, width {width}");
+                    let mdd = compiler.mdd();
+                    if mdd.is_unsat() {
+                        assert!(solutions.is_empty(), "{label}: unsat with solutions");
+                        continue;
+                    }
+                    assert!(
+                        (0..mdd.number_layers()).all(|l| mdd.number_nodes_in_layer(l) <= width),
+                        "{label}: a layer is wider than the width"
+                    );
+                    let paths = accepted(mdd);
+                    for solution in &solutions {
+                        assert!(
+                            paths.binary_search(solution).is_ok(),
+                            "{label}: {solution:?} lost"
+                        );
+                    }
+                }
+                compiler.refine(usize::MAX, usize::MAX);
+                let label = format!("case {case}, {split:?}, {merge:?}, exact");
+                assert_eq!(accepted(compiler.mdd()), solutions, "{label}");
+                assert!(
+                    compiler.mdd().is_unsat() || compiler.mdd().is_exact(),
+                    "{label}"
+                );
+            }
+        }
+    }
+}
+
+/// Two variables of domain 0..5 and two `Among`, counting {1, 2} and {2, 3}: at width one, the
+/// node of layer 1 has five parent edges in four classes, by the counts they bring: value 0 and 4
+/// (0, 0), then 1 (1, 0), 2 (1, 1) and 3 (0, 1).
+fn four_classes() -> Compiler {
+    let mut problem = Problem::default();
+    let x = problem.add_variables(2, (0..5).collect());
+    let constraints = vec![
+        among(&mut problem, x.clone(), vec![1, 2], 0, 2),
+        among(&mut problem, x, vec![2, 3], 0, 2),
+    ];
+    Compiler::new(
+        Arc::new(problem),
+        CompilationHeuristic {
+            ordering: OrderingHeuristic::Custom(vec![0, 1]),
+            ..CompilationHeuristic::default()
+        },
+        &constraints,
+    )
+}
+
+/// The values of the parent edges of each active node of layer 1, the original node first.
+fn parent_values(compiler: &Compiler, nodes: &[NodeIndex]) -> Vec<Vec<usize>> {
+    nodes
+        .iter()
+        .map(|&node| {
+            let mut values: Vec<usize> = compiler
+                .mdd
+                .active_parents(node)
+                .map(|edge| compiler.mdd[edge].assignment().0)
+                .collect();
+            values.sort();
+            values
+        })
+        .collect()
+}
+
+#[test]
+fn with_room_for_every_class_each_gets_a_node() {
+    for keep in [KeepHeuristic::MostParents, KeepHeuristic::SpreadStates] {
+        let mut compiler = four_classes();
+        let nodes = compiler.split_node_up_to(NodeIndex(1, 0), 3, keep);
+        assert_eq!(
+            parent_values(&compiler, &nodes),
+            vec![vec![0, 4], vec![1], vec![2], vec![3]],
+            "{keep:?}"
+        );
+    }
+}
+
+#[test]
+fn most_parents_keeps_the_largest_classes_and_the_earlier_on_a_tie() {
+    let mut compiler = four_classes();
+    let nodes = compiler.split_node_up_to(NodeIndex(1, 0), 1, KeepHeuristic::MostParents);
+    // The class of 0 and 4 moves out; the others stay on the original node.
+    assert_eq!(
+        parent_values(&compiler, &nodes),
+        vec![vec![1, 2, 3], vec![0, 4]]
+    );
+
+    let mut compiler = four_classes();
+    let nodes = compiler.split_node_up_to(NodeIndex(1, 0), 2, KeepHeuristic::MostParents);
+    assert_eq!(
+        parent_values(&compiler, &nodes),
+        vec![vec![2, 3], vec![0, 4], vec![1]]
+    );
+}
+
+#[test]
+fn spread_states_keeps_classes_spread_over_the_ranking() {
+    // Ranked by the counts they bring, (0, 0) < (0, 1) < (1, 0) < (1, 1): the classes of 0 and 4,
+    // 3, 1 and 2. With room for one, the middle rank (2): the class of 1. With room for two,
+    // ranks 1 and 3: the classes of 3 and of 2, made in class order (2 before 3).
+    let mut compiler = four_classes();
+    let nodes = compiler.split_node_up_to(NodeIndex(1, 0), 1, KeepHeuristic::SpreadStates);
+    assert_eq!(
+        parent_values(&compiler, &nodes),
+        vec![vec![0, 2, 3, 4], vec![1]]
+    );
+
+    let mut compiler = four_classes();
+    let nodes = compiler.split_node_up_to(NodeIndex(1, 0), 2, KeepHeuristic::SpreadStates);
+    assert_eq!(
+        parent_values(&compiler, &nodes),
+        vec![vec![0, 1, 4], vec![2], vec![3]]
+    );
+}
+
+#[test]
+fn up_to_width_fills_a_layer_in_one_pass() {
+    // All-different over six variables of six values, at width 4: one pass fills every layer
+    // whose node has enough classes, with no merge.
+    let mut problem = Problem::default();
+    let vars = problem.add_variables(6, (0..6).collect());
+    let constraint = all_different(&mut problem, vars);
+    let problem = Arc::new(problem);
+    for keep in [KeepHeuristic::MostParents, KeepHeuristic::SpreadStates] {
+        let mut compiler = Compiler::new(
+            Arc::clone(&problem),
+            CompilationHeuristic {
+                split: SplitHeuristic::UpToWidth(keep),
+                ..CompilationHeuristic::default()
+            },
+            &[constraint],
+        );
+        compiler.refine(4, 1);
+        let mdd = compiler.mdd();
+        for layer in 2..5 {
+            assert_eq!(
+                mdd.number_nodes_in_layer(layer),
+                4,
+                "{keep:?}, layer {layer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn up_to_width_merges_a_layer_refined_to_a_smaller_width() {
+    let mut rng = Lcg(5);
+    for _ in 0..10 {
+        let problem = random_mixed_problem(&mut rng);
+        let solutions = brute_force_solutions(&problem);
+        let problem = Arc::new(problem);
+        let constraints: Vec<_> = problem.iter_constraints().collect();
+        let mut compiler = Compiler::new(
+            Arc::clone(&problem),
+            CompilationHeuristic {
+                split: SplitHeuristic::UpToWidth(KeepHeuristic::MostParents),
+                ..CompilationHeuristic::default()
+            },
+            &constraints,
+        );
+        compiler.refine(6, usize::MAX);
+        compiler.refine(2, usize::MAX);
+        let mdd = compiler.mdd();
+        if mdd.is_unsat() {
+            assert!(solutions.is_empty());
+            continue;
+        }
+        assert!((0..mdd.number_layers()).all(|l| mdd.number_nodes_in_layer(l) <= 2));
+        let paths = accepted(mdd);
+        assert!(solutions.iter().all(|s| paths.binary_search(s).is_ok()));
+    }
+}
+
+#[test]
+fn a_node_limit_stops_up_to_width_between_two_splits() {
+    // A colouring whose width-four diagram has far more than 40 nodes.
+    let mut problem = Problem::default();
+    let vars = problem.add_variables(12, (0..4).collect());
+    for i in 0..12 {
+        not_equals(&mut problem, vars[i], vars[(i + 1) % 12]);
+        not_equals(&mut problem, vars[i], vars[(i + 5) % 12]);
+    }
+    let constraints: Vec<_> = problem.iter_constraints().collect();
+    let mut compiler = Compiler::new(
+        Arc::new(problem),
+        CompilationHeuristic {
+            split: SplitHeuristic::UpToWidth(KeepHeuristic::SpreadStates),
+            ..CompilationHeuristic::default()
+        },
+        &constraints,
+    );
+    let limits = CompileLimits::new().with_node_limit(30);
+    assert_eq!(
+        compiler.refine_with(4, usize::MAX, &limits),
+        Some(StopReason::NodeLimit)
+    );
+    // Stopped mid-way, the diagram is still checked (in debug builds) and refines on.
+    compiler.refine(4, usize::MAX);
+    assert!(compiler.mdd().number_nodes() > 30);
 }

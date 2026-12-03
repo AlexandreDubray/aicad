@@ -240,6 +240,7 @@ fn compile_template(key: &ConstraintCompileKey) -> Mdd {
             ordering,
             merge: MergeHeuristic::StateSimilarity,
             selection: SelectHeuristic::Greedy,
+            ..CompilationHeuristic::default()
         },
         &constraints,
     );

@@ -9,7 +9,9 @@ use crate::mdd::heuristics::*;
 use crate::mdd::*;
 use crate::modelling::*;
 
-use super::heuristics::{PyMergeHeuristic, PyOrderingHeuristic, PySelectHeuristic};
+use super::heuristics::{
+    PyMergeHeuristic, PyOrderingHeuristic, PySelectHeuristic, PySplitHeuristic,
+};
 use super::problem::PyProblem;
 
 /// How often a refinement run from Python checks for Ctrl-C: often enough to stop at once to
@@ -114,7 +116,8 @@ impl PyCompiler {
             pyordering=PyOrderingHeuristic::MinDomMaxLinked(),
             pymerge=PyMergeHeuristic::StateSimilarity,
             pyselect=PySelectHeuristic::Greedy,
-            max_passes=None, time_limit=None, node_limit=None))]
+            max_passes=None, time_limit=None, node_limit=None,
+            pysplit=PySplitHeuristic::ThenMerge))]
     #[allow(clippy::too_many_arguments)]
     fn compile(
         &self,
@@ -127,6 +130,7 @@ impl PyCompiler {
         max_passes: Option<usize>,
         time_limit: Option<f64>,
         node_limit: Option<usize>,
+        pysplit: PySplitHeuristic,
     ) -> PyResult<PyMdd> {
         if max_passes == Some(0) {
             return Err(PyValueError::new_err(
@@ -150,6 +154,7 @@ impl PyCompiler {
                 ordering,
                 merge,
                 selection: select,
+                split: pysplit.into(),
             },
             &constraints,
         );

@@ -95,6 +95,19 @@ for merge in ("less_relaxed", "most_likely", "state_similarity"):
     print(f"merge={merge!r}: {mdd.count()} paths")
 ```
 
+The split heuristic says what a split does when its layer cannot hold a node for every class of
+incoming edges (the edges that bring the same states). By default (`"then_merge"`) every class gets
+a node, and the layer is then merged back to the width. `"most_parents"` and `"spread_states"`
+give a node only to as many classes as the layer has room for, and leave the other classes on the
+node that was split: the classes with the most incoming edges, or classes spread over the range of
+states. They merge nothing, which is much faster on wide layers, and give another diagram.
+
+```{code-cell} python
+for split in ("then_merge", "most_parents", "spread_states"):
+    mdd = ac.Compiler(model, order=column_major, split=split).compile(width=4)
+    print(f"split={split!r}: {mdd.count()} paths")
+```
+
 ## Solutions and proofs from relaxed diagrams
 
 An exact diagram decides the model: it has a solution or it is unsatisfiable. A relaxed one

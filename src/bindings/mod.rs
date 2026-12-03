@@ -15,7 +15,9 @@ mod threads;
 
 pub(crate) use build::build_info;
 pub(crate) use compiler::{PyCompiler, PyMdd};
-pub(crate) use heuristics::{PyMergeHeuristic, PyOrderingHeuristic, PySelectHeuristic};
+pub(crate) use heuristics::{
+    PyMergeHeuristic, PyOrderingHeuristic, PySelectHeuristic, PySplitHeuristic,
+};
 #[cfg(feature = "learning")]
 pub(crate) use learn::{
     PyConsFormerConfig, PyTrainingConfig, cuda_available, train_consformer, train_consformer_mdd,
@@ -61,6 +63,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOrderingHeuristic>()?;
     m.add_class::<PyMergeHeuristic>()?;
     m.add_class::<PySelectHeuristic>()?;
+    m.add_class::<PySplitHeuristic>()?;
     m.add_class::<PyDestroyKind>()?;
     m.add_class::<PySearch>()?;
     m.add_class::<PySolveConfig>()?;
