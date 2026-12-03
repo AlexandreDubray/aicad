@@ -397,15 +397,19 @@ def test_a_frozen_diagram_answers_but_cannot_be_refined():
 
 
 def test_a_pass_limit_gives_a_looser_but_sound_diagram():
+    # A 5 x 5 latin square at width 16. A single all-different reaches its fix point in one
+    # settled pass, so the example needs constraints that tighten each other over the passes.
     model = ac.Model()
-    model.add(ac.all_different(model.int_vars(7, domain=range(7))))
+    x = model.int_vars((5, 5), domain=range(5))
+    model.add(ac.all_different(row) for row in x)
+    model.add(ac.all_different(col) for col in zip(*x))
     compiler = ac.Compiler(model)
-    full = compiler.compile(width=6).count()
-    limited = compiler.compile(width=6, max_passes=1).count()
-    # Every one of the 7! solutions stays a path; the later passes remove the other paths.
-    assert limited > full >= 5040
+    full = compiler.compile(width=16).count()
+    limited = compiler.compile(width=16, max_passes=1).count()
+    # Every one of the 161280 solutions stays a path; the later passes remove other paths.
+    assert limited > full >= 161280
     # A limit that is never reached changes nothing.
-    assert compiler.compile(width=6, max_passes=1000).count() == full
+    assert compiler.compile(width=16, max_passes=1000).count() == full
 
 
 def test_the_pass_limit_is_chosen_at_each_call():
