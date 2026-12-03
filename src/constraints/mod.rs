@@ -111,6 +111,10 @@
 //!    property absorbed: absorbing the same neighbour twice, or two neighbours in either order,
 //!    gives the same property. The compiler relies on it to absorb each neighbour of a node once,
 //!    however many edges lead to it.
+//! 8. **A shared summary is the same property.** Two constraints of a kind that return the same
+//!    [`shared_summary`](Propagator::shared_summary) for a direction compute equal properties in
+//!    that direction, for every path and every merge of paths, at every layer where both store
+//!    them (see [Binary constraints](#binary-constraints)).
 //!
 //! A merged node can remove an edge that one of the nodes it replaces keeps, when that node holds
 //! no solution at all: soundness is about solutions, not about every path. The tests also check
@@ -122,7 +126,7 @@
 //! | Constraint | State of a node | Merge | Edge removed when | Single state when |
 //! |---|---|---|---|---|
 //! | [`AllDifferent`] | two bitsets of values: taken on all paths, taken on some path | intersection, union | the value is taken on all paths; a Hall set is full | the two sets are equal |
-//! | [`NotEquals`] | bitset of the values of `x` and `y` seen on the paths | union | the other side holds only that value | `x` has one value, or `y` is assigned |
+//! | [`NotEquals`] | bitset of the values of the first variable (top-down) or of the second (bottom-up), shared by every `NotEquals` on that variable | union | the other side holds only that value | `x` has one value, or `y` is assigned |
 //! | [`Sum`] | interval of the sums | smallest min, largest max | the target is out of the interval (bounds only) | the interval is a point |
 //! | [`Among`] | interval of the counts of values of a set | smallest min, largest max | the bounds are out of the interval (bounds only) | the interval is a point |
 //! | [`AtLeast`] | the same, capped at the lower bound | smallest min, largest max | the largest count cannot reach the lower bound | the interval is a point |
@@ -135,12 +139,64 @@
 //! detected: a compiled MDD can keep violating paths until nodes are split enough for the
 //! intervals to shrink to single values.
 //!
+//! # Binary constraints
+//!
+//! A constraint on two variables `x` and `y`, with `x` before `y` in the order, stores its
+//! properties at the layers between them (see "Live properties" in
+//! [`mdd::compiler`](crate::mdd::Compiler)). There, no path has assigned `y` yet, so the top-down
+//! property can only be about `x`; and the bottom-up property can only be about `y`. The most it
+//! can hold is the set of values that `x` takes on the paths that reach the node (and that `y`
+//! takes on the paths that leave it): that is the exact state of the constraint, and it does not
+//! depend on the other variable. Every binary constraint on `x` therefore stores the same top-down
+//! property, and in a graph colouring a variable has tens of `NotEquals`.
+//!
+//! The compiler stores such a property once, if the constraints say so with
+//! [`shared_summary`](Propagator::shared_summary): the variable the property is about, and an
+//! identifier of how its values are written. All the constraints that return the same summary
+//! read one column (see "Shared properties" in the compiler's module documentation). On graph
+//! colourings this stores about ten times fewer properties, and compiles 2.4 to 3.3 times faster
+//! (gcol100-10 at widths 100 and 1000, gcol200-10 at width 100), for the same diagram.
+//!
+//! [`NotEquals`] is the one that does it today, and the model to follow. A binary constraint that
+//! shares its properties must:
+//!
+//! 1. **Write the values of each variable in a numbering of that variable alone**, the same in
+//!    every constraint on it: `NotEquals` numbers the sorted domain, and identifies the numbering
+//!    by a hash of it ([`SharedSummary::numbering`]). A numbering over the union of the two
+//!    domains would differ from one constraint to the next.
+//! 2. **Give each value both of its bits as its symbol**: the compiler asks for the symbol of a
+//!    value without saying whose layer it is, and the value is folded in the numbering of its own
+//!    variable and filtered in the numbering of the other one. A value that is not in a
+//!    variable's domain has no bit there, and conflicts with nothing of that variable.
+//! 3. **Fold top-down with the first variable's bit and bottom-up with the second's**
+//!    ([`update`](Propagator::update) and [`update_backward`](Propagator::update_backward)),
+//!    which needs the order: [`update_variable_ordering`](Constraint::update_variable_ordering)
+//!    records which variable comes first, before any symbol is asked for.
+//! 4. **Filter against the other side**: an edge of the first variable reads the child's
+//!    bottom-up set, an edge of the second the parent's top-down set.
+//! 5. **Return the summaries**: the first variable for [`Direction::TopDown`], the second for
+//!    [`Direction::BottomUp`], with the identifiers of their numberings; `None` on a repeated
+//!    variable, which has no other side.
+//! 6. **Test it**: add it to `constraints_that_share_a_summary_compute_the_same_property`
+//!    (`test_contract.rs`), which checks law 8, and to the problems of
+//!    `shared_properties_give_the_diagram_of_properties_of_their_own` (`mdd/compiler/test_mdd.rs`),
+//!    which compiles them with and without sharing and compares the diagrams.
+//!
+//! The compiler folds a shared property with one of its constraints, at the layer of its variable
+//! only, and absorbs everywhere else; it also starts, resets and merges it with that one. So
+//! everything the constraints do to a property in that direction must be the same: the identity,
+//! the empty properties, `merge` and `absorb`. Each constraint still filters, tells a single state
+//! and gives its order keys from the shared property itself. Constraints on more than two
+//! variables keep `None`: their properties depend on several variables, and two constraints
+//! rarely summarise the same ones.
+//!
 //! # Design notes
 //!
 //! - **Properties are plain data.** A property holds its state and nothing else; the data needed
 //!   to fold it (a value map, a transition table, a bound) stays in its constraint, whose methods
 //!   do every operation. The compiler stores one property per node, per constraint and per
-//!   direction, so the size of a property is the size of the diagram in memory: the counts are
+//!   direction (per variable, for the binary constraints that share it), so the size of a property
+//!   is the size of the diagram in memory: the counts are
 //!   `u32`, the bitsets two words, and no property holds a shared pointer, whose copy would
 //!   also cost an atomic operation.
 //! - **Domains are read at construction, or not at all.** [`AllDifferent`], [`NotEquals`] and
@@ -204,6 +260,8 @@
 //! 8. **Test it** against `is_satisfied` and a brute-force oracle: the compiled MDD must contain
 //!    every solution at every width, and be exact once it is fully refined and propagated. Add
 //!    an instance to `test_contract` (`constraints/test_contract.rs`), which checks the laws above.
+//! 9. **If it is binary**, let it share its properties: see
+//!    [Binary constraints](#binary-constraints).
 //!
 //! # Example
 //!
@@ -257,13 +315,13 @@ pub use among::{Among, AmongProperty};
 pub use at_least::{AtLeast, AtLeastProperty};
 pub use disjunctive::{Disjunctive, DisjunctiveProperty, DisjunctiveSymbol, SetupTimes};
 pub use gcc::{Gcc, GccProperty};
-pub use not_equals::{NotEquals, NotEqualsProperty};
+pub use not_equals::{NotEquals, NotEqualsProperty, NotEqualsSymbol};
 pub use regular::{Regular, RegularProperty};
 pub use sum::{Sum, SumProperty};
 pub use table::{Table, TableProperty};
 
 #[doc(inline)]
-pub use propagator::{Propagator, Property};
+pub use propagator::{Direction, Propagator, Property, SharedSummary};
 
 /// The fold of one edge as the tests write it: by its value, and whether its layer is in the scope
 /// (folded with the value's symbol) or not (absorbed). The compiler never needs it: it computes

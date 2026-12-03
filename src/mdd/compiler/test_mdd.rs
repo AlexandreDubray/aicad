@@ -1815,7 +1815,8 @@ fn only_the_live_properties_are_stored() {
         group!(&compiler.groups[group_index], |group| {
             for layer in 0..compiler.mdd.number_layers() {
                 let live = (2..=4).contains(&layer);
-                assert_eq!(group.width(layer), usize::from(live), "layer {layer}");
+                assert_eq!(group.width_down(layer), usize::from(live), "layer {layer}");
+                assert_eq!(group.width_up(layer), usize::from(live), "layer {layer}");
                 let stored = compiler.mdd.nodes[layer].len() * usize::from(live);
                 assert_eq!(group.top_down[layer].len(), stored, "layer {layer}");
                 assert_eq!(group.bottom_up[layer].len(), stored, "layer {layer}");
@@ -1852,7 +1853,8 @@ fn splitting_does_not_leave_the_property_tables_oversized() {
                     vector.capacity()
                         <= 4 * vector
                             .len()
-                            .max(4 * group.width(layer % group.top_down.len()).max(1)),
+                            .max(4 * group.width_down(layer % group.top_down.len()).max(1))
+                            .max(4 * group.width_up(layer % group.top_down.len()).max(1)),
                     "a vector of layer {} holds {} properties in a capacity of {}",
                     layer % group.top_down.len(),
                     vector.len(),
@@ -1990,13 +1992,24 @@ fn the_figures_of_the_data_structure_chapter_match_the_compiler() {
             } else {
                 "AD_ROWS"
             };
-            let table = |properties: &[_], layer: usize| {
-                let width = group.live[layer].len();
+            // One entry per live member, as the figures draw them: a shared property is drawn
+            // once per member that reads it.
+            let table = |properties: &[_], layer: usize, down: bool| {
+                let width = if down {
+                    group.width_down(layer)
+                } else {
+                    group.width_up(layer)
+                };
                 let rows: Vec<String> = (0..mdd.number_nodes_in_layer(layer))
                     .map(|position| {
-                        let row: Vec<String> = super::row_of(properties, position, width)
+                        let row = super::row_of(properties, position, width);
+                        let row: Vec<String> = group.live_members[layer]
                             .iter()
-                            .map(|p| format!("\"{}\"", figure_property(&format!("{p:?}"))))
+                            .map(|live| {
+                                let column = if down { live.top_down } else { live.bottom_up };
+                                let p = &row[column as usize];
+                                format!("\"{}\"", figure_property(&format!("{p:?}")))
+                            })
                             .collect();
                         format!("[{}]", row.join(","))
                     })
@@ -2005,15 +2018,15 @@ fn the_figures_of_the_data_structure_chapter_match_the_compiler() {
             };
             let literal: String = (1..mdd.number_layers() - 1)
                 .map(|layer| {
-                    let live: Vec<&str> = group.live[layer]
+                    let live: Vec<&str> = group.live_members[layer]
                         .iter()
-                        .map(|&member| names[index][member as usize].1.as_str())
+                        .map(|live| names[index][live.member as usize].1.as_str())
                         .collect();
                     format!(
                         "{layer}:([{}],{},{}),",
                         live.join(","),
-                        table(&group.top_down[layer], layer),
-                        table(&group.bottom_up[layer], layer)
+                        table(&group.top_down[layer], layer, true),
+                        table(&group.bottom_up[layer], layer, false)
                     )
                 })
                 .collect();
@@ -2033,4 +2046,218 @@ fn the_figures_of_the_data_structure_chapter_match_the_compiler() {
          it should read (whitespace aside):\n{}",
         stale.join("\n")
     );
+}
+
+// ------------------------------------------------------------------------------------------------
+// Shared properties: compiling with them gives the diagram compiling without them gives
+// ------------------------------------------------------------------------------------------------
+
+/// A small deterministic random generator for the tests below.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self, bound: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 33) % bound
+    }
+}
+
+/// A random problem of `NotEquals`, on variables with different domains (shifted, with gaps),
+/// with a few constraints of other kinds mixed in when `mixed`. Returns it with the number of its
+/// variables.
+fn random_not_equals_problem(rng: &mut Lcg, mixed: bool) -> (Problem, usize) {
+    let mut problem = Problem::default();
+    let n = 5 + rng.next(5) as usize;
+    let vars: Vec<VariableIndex> = (0..n)
+        .map(|_| {
+            let size = 2 + rng.next(4) as isize;
+            let domain: Vec<isize> = match rng.next(3) {
+                0 => (0..size).collect(),
+                1 => (1..=size).collect(),
+                _ => (0..size + 2).filter(|&v| v % 3 != 1 || v == 1).collect(),
+            };
+            problem.add_variable(domain)
+        })
+        .collect();
+    for i in 0..n {
+        for j in i + 1..n {
+            if rng.next(100) < 45 {
+                not_equals(&mut problem, vars[i], vars[j]);
+            }
+        }
+    }
+    if mixed {
+        let a = rng.next(n as u64) as usize;
+        let b = (a + 1 + rng.next(n as u64 - 1) as usize) % n;
+        let c = (b + 1) % n;
+        if a != c {
+            all_different(&mut problem, vec![vars[a], vars[b], vars[c]]);
+        }
+        sum(&mut problem, vec![vars[0], vars[n - 1]], 3);
+        // A repeated variable: no solution, and no property to share.
+        if rng.next(4) == 0 {
+            not_equals(&mut problem, vars[a], vars[a]);
+        }
+    }
+    (problem, n)
+}
+
+/// What two compilations of the same problem must agree on (see [`shape`]).
+type Shape = (
+    Vec<Vec<(usize, usize, usize)>>,
+    Vec<Vec<bool>>,
+    bool,
+    String,
+);
+
+/// What two compilations of the same problem must agree on: per layer, the edges (from, to,
+/// value), and the relaxed flag of each node; then whether the diagram is exact, and its number of
+/// paths.
+fn shape(compiler: &Compiler) -> Shape {
+    let mdd = &compiler.mdd;
+    if mdd.is_unsat() {
+        return (vec![], vec![], true, "0".into());
+    }
+    let edges = (0..mdd.edges.len())
+        .map(|layer| {
+            mdd.edges[layer]
+                .iter()
+                .map(|edge| {
+                    (
+                        edge.from().position(),
+                        edge.to().position(),
+                        edge.assignment().0,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let relaxed = mdd
+        .nodes
+        .iter()
+        .map(|layer| layer.iter().map(|node| node.is_relaxed()).collect())
+        .collect();
+    let diagram = compiler.mdd();
+    (
+        edges,
+        relaxed,
+        diagram.is_exact(),
+        diagram.count_solutions().to_string(),
+    )
+}
+
+/// True if some group of `compiler` stores fewer columns than live members at some layer.
+fn shares_something(compiler: &Compiler) -> bool {
+    compiler.groups.iter().any(|kind| {
+        group!(kind, |group| (0..group.live_members.len()).any(|layer| {
+            group.width_down(layer) < group.live_members[layer].len()
+                || group.width_up(layer) < group.live_members[layer].len()
+        }))
+    })
+}
+
+#[test]
+fn shared_properties_give_the_diagram_of_properties_of_their_own() {
+    let mut rng = Lcg(2026);
+    let mut shared_at_least_once = false;
+    for case in 0..30 {
+        let (problem, n) = random_not_equals_problem(&mut rng, case % 2 == 1);
+        // A random order of the variables in the scope of some constraint.
+        let mut in_scope = vec![false; n];
+        for constraint in problem.iter_constraints() {
+            for &variable in problem[constraint].scope() {
+                in_scope[*variable] = true;
+            }
+        }
+        let mut order: Vec<usize> = (0..n).filter(|&v| in_scope[v]).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.next(i as u64 + 1) as usize);
+        }
+        let probabilities: Vec<Vec<f64>> = (0..n)
+            .map(|v| {
+                let size = problem[VariableIndex(v)].domain_size();
+                let raw: Vec<f64> = (0..size).map(|_| 1.0 + rng.next(9) as f64).collect();
+                let total: f64 = raw.iter().sum();
+                raw.iter().map(|p| p / total).collect()
+            })
+            .collect();
+        let orderings = [
+            OrderingHeuristic::MinDomMaxLinked,
+            OrderingHeuristic::Custom(order.clone()),
+        ];
+        let merges = [
+            MergeHeuristic::StateSimilarity,
+            MergeHeuristic::LessRelaxed,
+            MergeHeuristic::MostLikely(probabilities),
+        ];
+        let problem = Arc::new(problem);
+        let constraints: Vec<_> = problem.iter_constraints().collect();
+        for ordering in &orderings {
+            for merge in &merges {
+                let heuristic = || CompilationHeuristic {
+                    ordering: ordering.clone(),
+                    merge: merge.clone(),
+                    selection: SelectHeuristic::Greedy,
+                };
+                let mut shared = Compiler::new(Arc::clone(&problem), heuristic(), &constraints);
+                let mut own =
+                    Compiler::new_without_sharing(Arc::clone(&problem), heuristic(), &constraints);
+                shared_at_least_once |= shares_something(&shared);
+                assert!(!shares_something(&own));
+                let label = format!("case {case}, {ordering:?}, {merge:?}");
+                assert_eq!(shape(&shared), shape(&own), "{label}: width one");
+                for (width, passes) in [(1, 1), (2, 1), (3, 2), (5, usize::MAX), (2, usize::MAX)] {
+                    shared.refine(width, passes);
+                    own.refine(width, passes);
+                    assert_eq!(
+                        shape(&shared),
+                        shape(&own),
+                        "{label}: width {width}, {passes} passes"
+                    );
+                }
+                shared.refine(usize::MAX, usize::MAX);
+                own.refine(usize::MAX, usize::MAX);
+                assert_eq!(shape(&shared), shape(&own), "{label}: exact");
+            }
+        }
+    }
+    assert!(shared_at_least_once, "no case shared a property");
+}
+
+#[test]
+fn not_equals_on_one_variable_share_their_columns() {
+    // x before y, z and w, all three linked to x, and y linked to w: the top-down properties of
+    // x != y, x != z and x != w are one column; the bottom-up ones of x != w and y != w too.
+    let mut problem = Problem::default();
+    let v = problem.add_variables(4, (0..3).collect());
+    let (x, y, z, w) = (v[0], v[1], v[2], v[3]);
+    let constraints = vec![
+        not_equals(&mut problem, x, y),
+        not_equals(&mut problem, x, z),
+        not_equals(&mut problem, x, w),
+        not_equals(&mut problem, y, w),
+    ];
+    let heuristic = CompilationHeuristic {
+        ordering: OrderingHeuristic::Custom(vec![0, 1, 2, 3]),
+        merge: MergeHeuristic::StateSimilarity,
+        selection: SelectHeuristic::Greedy,
+    };
+    let compiler = Compiler::new(Arc::new(problem), heuristic, &constraints);
+    let (group, _) = compiler.locate[0];
+    group!(&compiler.groups[group], |group| {
+        // Layer 2 (before z): x != y is settled, x != z, x != w and y != w are live. Top down,
+        // the first two read x's column and y != w reads y's; bottom up, x != z reads z's and
+        // x != w and y != w read w's.
+        let members: Vec<u32> = group.live_members[2].iter().map(|m| m.member).collect();
+        assert_eq!(members, vec![1, 2, 3]);
+        assert_eq!(group.width_down(2), 2);
+        assert_eq!(group.width_up(2), 2);
+        // Layer 3 (before w): x != w and y != w, with the columns of x and y top down, and
+        // the one of w bottom up.
+        assert_eq!(group.width_down(3), 2);
+        assert_eq!(group.width_up(3), 1);
+    });
 }

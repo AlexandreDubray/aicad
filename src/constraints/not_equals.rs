@@ -9,14 +9,16 @@
 //!
 //! # How it compiles
 //!
-//! A node carries the set of values taken by `x` or `y` on the paths that reach it (top-down) or
-//! leave it (bottom-up), stored as a bitset.
+//! Say `x` comes before `y` in the order. The properties are stored at the layers between them,
+//! where `x` is assigned and `y` is not (see "Live properties" in the compiler's documentation): a
+//! node carries the set of values that `x` takes on the paths that reach it (top-down), and the set
+//! of values that `y` takes on the paths that leave it (bottom-up), each as a bitset.
 //!
 //! ## Property update
 //!
 //! Updating a property is done by unioning the parent (top-down) or child (bottom-up) property
-//! with the target node's property. If the layer is in scope, the edge value is also added to the
-//! target bitset.
+//! with the target node's property. At the layer of `x`, the top-down update also adds the edge's
+//! value; at the layer of `y`, the bottom-up one does.
 //! The intuition for doing a union is the following. Each value appearing in the source property
 //! represents a possible value for `x` or `y` in the corresponding top-down or bottom-up paths; hence,
 //! all these values are still possible for the target node, and we add them to the node's
@@ -29,8 +31,7 @@
 //!
 //! ## Edge filtering
 //!
-//! Because the constraint has only two variables, an edge can be removed in two situations only
-//! (assuming the layer of `x` is less than the layer of `y`):
+//! Because the constraint has only two variables, an edge can be removed in two situations only:
 //!
 //! 1. An edge can be filtered for a node in the layer of `y` if each path reaching it has a single
 //!    value for `x` with value $\{v\}$. Then, the edge associated with $v$ can be removed.
@@ -39,20 +40,32 @@
 //!
 //! ## Single state
 //!
-//! The set alone does not say whether `{a, b}` comes from one path that gave `a` to `x` and `b`
-//! to `y`, or from two paths that gave `x` different values; what tells them apart is how many of
-//! the two variables are assigned above the node, which is the same on every path and is read
-//! from the layer. Before `x` nothing is known, and
+//! The top-down set alone does not say whether the paths have assigned `x` only, or both
+//! variables; what tells them apart is how many of the two variables are assigned above the node,
+//! which is the same on every path and is read from the layer. Before `x` nothing is known, and
 //! the node is a single state. Between `x` and `y` the state is the value of `x`: the node is a
 //! single state if the set holds one value. After `y` the constraint is settled, since the edge of
 //! `y` was filtered against the value of `x`, and every path is interchangeable.
 //!
+//! ## Bit numbering and shared properties
+//!
+//! The values of each variable are numbered on their own: bit `b` is the `b`-th smallest value of
+//! its domain. A top-down property is written in the numbering of `x`, a bottom-up one in the
+//! numbering of `y`, so the symbol of a value ([`NotEqualsSymbol`]) holds its bit in both: one to
+//! fold it into its own variable's set, the other to test it against the other variable's set. A
+//! value outside the other variable's domain has no bit there and never conflicts.
+//!
+//! Since neither property depends on the other variable, every `NotEquals` on `x` stores the same
+//! top-down property, and every `NotEquals` on `y` the same bottom-up one: the constraint says so
+//! with [`shared_summary`](Propagator::shared_summary), and the compiler stores each once (see
+//! "Binary constraints" in [`constraints`](super)). The numbering of a variable is identified by a
+//! hash of its sorted domain, so two constraints built from different domains of the same variable
+//! do not share.
+//!
 //! # Design notes
 //!
-//! - **One bit per value of the union of both domains**, numbered by the constraint, which also
-//!   gives the bit of an edge as its symbol. The bit numbers are arbitrary and only meaningful
-//!   inside one constraint; two `NotEquals` never compare their bitsets. The property holds the
-//!   bitset alone: 16 bytes.
+//! - **One numbering per variable**, read from its domain in [`NotEquals::new`]. A property is a
+//!   bitset as wide as the larger domain: 16 bytes up to 64 values.
 //! - **Domains are read once, in [`NotEquals::new`].** Shrinking a variable's domain afterwards
 //!   is fine; adding a value that was not in either domain at construction time makes
 //!   compilation panic, because that value has no bit (and so no symbol).
@@ -74,7 +87,8 @@
 use super::*;
 use crate::modelling::*;
 use crate::utils::Bitset;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// Per-node state of [`NotEquals`]: the set of values taken by `x` or `y` along the paths that
@@ -97,14 +111,71 @@ impl std::hash::Hash for NotEqualsProperty {
     }
 }
 
+/// The bit of a value that is not in the domain of the variable a bit numbering belongs to.
+const NO_BIT: u32 = u32::MAX;
+
+/// A value of `x` or `y` as [`NotEquals`] reads it: its bit in the numbering of the variable that
+/// comes first in the order, and in the numbering of the one that comes second (none where
+/// the value is not in that variable's domain). See "Bit numbering and shared properties" in the
+/// [module documentation](crate::constraints::not_equals).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotEqualsSymbol {
+    /// The bit of the value in the numbering of the first variable.
+    first: u32,
+    /// The bit of the value in the numbering of the second variable.
+    second: u32,
+}
+
+/// The numbering of the values of one variable: bit `b` is the `b`-th smallest value of its
+/// domain, as read when the constraint is built.
+#[derive(Clone, Debug, deepsize::DeepSizeOf)]
+struct Numbering {
+    /// The bit of each value of the domain.
+    bits: Arc<FxHashMap<isize, u32>>,
+    /// An identifier of the numbering: a hash of the sorted domain. Two `NotEquals` with the same
+    /// variable and the same identifier number its values the same way.
+    id: u64,
+}
+
+impl Numbering {
+    /// The numbering of the values of `variable` in `problem`.
+    fn of(variable: VariableIndex, problem: &Problem) -> Self {
+        let mut values: Vec<isize> = problem[variable].iter_domain().collect();
+        values.sort_unstable();
+        values.dedup();
+        let mut hasher = FxHasher::default();
+        values.hash(&mut hasher);
+        Self {
+            bits: Arc::new(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(bit, &value)| (value, bit as u32))
+                    .collect(),
+            ),
+            id: hasher.finish(),
+        }
+    }
+
+    /// The bit of `value`, or [`NO_BIT`] if it is not in the domain.
+    fn bit(&self, value: isize) -> u32 {
+        self.bits.get(&value).copied().unwrap_or(NO_BIT)
+    }
+}
+
 /// The constraint $x \neq y$. See the [module documentation](self) for the semantics and for how
 /// it is compiled into an MDD.
 #[derive(Clone, deepsize::DeepSizeOf)]
 pub struct NotEquals {
     /// The scope `[x, y]`: the first variable, then the second.
     scope: [VariableIndex; 2],
-    /// Map each value in the union of the domains of `x` and `y` to a bit.
-    val_to_bit: Arc<FxHashMap<isize, usize>>,
+    /// The numbering of the values of `x`, then of `y`.
+    numberings: [Numbering; 2],
+    /// The position in `scope` of the variable that comes first in the order: 0 until
+    /// `update_variable_ordering` says otherwise.
+    first: usize,
+    /// The number of bits of a property: enough for either numbering.
+    bits: usize,
     /// Layer of variable `x`, set to `usize::MAX` until `update_variable_ordering` is called.
     layer_x: usize,
     /// Layer of variable `y`, set to `usize::MAX` until `update_variable_ordering` is called.
@@ -114,27 +185,20 @@ pub struct NotEquals {
 impl NotEquals {
     /// Builds `x != y`.
     ///
-    /// The bit numbering is taken from the values in the domains of `x` and `y` *at this point*;
-    /// see the module notes about domains that change later. `x == y` is accepted: a warning is
-    /// emitted and the constraint has no satisfying assignment.
+    /// The bit numberings are taken from the domains of `x` and `y` *at this point*; see the
+    /// module notes about domains that change later. `x == y` is accepted: a warning is emitted
+    /// and the constraint has no satisfying assignment.
     pub fn new(x: VariableIndex, y: VariableIndex, problem: &Problem) -> Self {
         if x == y {
             log::warn!("Building the constraint NotEquals(x, y) with x == y.");
         }
-        let mut domains = FxHashSet::<isize>::default();
-        domains.extend(problem[x].iter_domain());
-        domains.extend(problem[y].iter_domain());
-        let val_to_bit = Arc::new(
-            domains
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(bit, value)| (value, bit))
-                .collect(),
-        );
+        let numberings = [Numbering::of(x, problem), Numbering::of(y, problem)];
+        let bits = numberings[0].bits.len().max(numberings[1].bits.len());
         Self {
             scope: [x, y],
-            val_to_bit,
+            numberings,
+            first: 0,
+            bits,
             layer_x: usize::MAX,
             layer_y: usize::MAX,
         }
@@ -158,6 +222,7 @@ impl Constraint for NotEquals {
         }
         debug_assert!(self.layer_x != usize::MAX);
         debug_assert!(self.layer_y != usize::MAX);
+        self.first = usize::from(self.layer_y < self.layer_x);
     }
 
     fn is_layer_in_scope(&self, layer: usize) -> bool {
@@ -187,29 +252,50 @@ impl Constraint for NotEquals {
 
 impl Propagator for NotEquals {
     type Property = NotEqualsProperty;
-    /// The bit of the value.
-    type Symbol = u32;
+    /// The bits of the value in the numberings of both variables.
+    type Symbol = NotEqualsSymbol;
 
-    fn symbol(&self, value: isize) -> u32 {
-        *self
-            .val_to_bit
-            .get(&value)
-            .unwrap_or_else(|| panic!("{value} is in neither domain of the NotEquals"))
-            as u32
+    fn symbol(&self, value: isize) -> NotEqualsSymbol {
+        let symbol = NotEqualsSymbol {
+            first: self.numberings[self.first].bit(value),
+            second: self.numberings[1 - self.first].bit(value),
+        };
+        assert!(
+            symbol.first != NO_BIT || symbol.second != NO_BIT,
+            "{value} is in neither domain of the NotEquals"
+        );
+        symbol
     }
 
     fn identity_property(&self) -> NotEqualsProperty {
         NotEqualsProperty {
-            set: Bitset::new(self.val_to_bit.len()),
+            set: Bitset::new(self.bits),
         }
     }
 
     fn set_identity(&self, property: &mut NotEqualsProperty) {
-        property.set.reset_for(self.val_to_bit.len(), 0);
+        property.set.reset_for(self.bits, 0);
     }
 
-    fn update(&self, property: &mut NotEqualsProperty, parent: &NotEqualsProperty, bit: u32) {
-        property.set.union_with_and_bit(&parent.set, bit as usize);
+    /// Going down, the property holds values of the first variable: the only edges it folds are
+    /// those of that variable's layer (it is not stored past the layer of the second one).
+    fn update(
+        &self,
+        property: &mut NotEqualsProperty,
+        parent: &NotEqualsProperty,
+        symbol: NotEqualsSymbol,
+    ) {
+        add_value(property, parent, symbol.first);
+    }
+
+    /// Going up, the property holds values of the second variable, folded at its layer.
+    fn update_backward(
+        &self,
+        property: &mut NotEqualsProperty,
+        child: &NotEqualsProperty,
+        symbol: NotEqualsSymbol,
+    ) {
+        add_value(property, child, symbol.second);
     }
 
     fn merge(&self, property: &mut NotEqualsProperty, other: &NotEqualsProperty) {
@@ -239,22 +325,50 @@ impl Propagator for NotEquals {
         parent: &NotEqualsProperty,
         child: &NotEqualsProperty,
         _layer: usize,
-        bit: u32,
+        symbol: NotEqualsSymbol,
     ) -> bool {
         // `x != x` has no solution: every edge of its layer is invalid. The sets cannot see this,
         // since there is no second variable to compare against.
         if self.scope[0] == self.scope[1] {
             return true;
         }
+        // The edge belongs to the layer of the first or of the second variable. On an edge of the
+        // first, the parent set is empty (nothing assigned above), so only the child set can
+        // matter: does every path below give the second variable this very value? It is written
+        // in the second variable's numbering. On an edge of the second, the child set is empty,
+        // and the parent set, in the first variable's numbering, is the one that matters. A value
+        // outside the other variable's domain cannot be taken by it, so it conflicts with nothing.
+        let forced = |set: &Bitset, bit: u32| bit != NO_BIT && set.is_singleton(bit as usize);
+        forced(&parent.set, symbol.first) || forced(&child.set, symbol.second)
+    }
 
-        let bit = bit as usize;
-        // The edge belongs to the layer of x or of y. Say x comes first. On an x edge the parent
-        // set is empty (nothing assigned above), so only the child set can matter: does every
-        // path below give y this very value? On a y edge the child set is empty (nothing
-        // assigned below), so only the parent set matters: does every path above give x this
-        // very value? The test is the same in both cases, and the ordering of x and y needs no
-        // special handling.
-        parent.set.is_singleton(bit) || child.set.is_singleton(bit)
+    /// Between the layers of its two variables, the top-down property is the set of values of
+    /// the first variable, and the bottom-up one the set of values of the second: the same for
+    /// every `NotEquals` on that variable with the same numbering of its values.
+    fn shared_summary(&self, direction: Direction) -> Option<SharedSummary> {
+        if self.scope[0] == self.scope[1] {
+            return None;
+        }
+        let side = match direction {
+            Direction::TopDown => self.first,
+            Direction::BottomUp => 1 - self.first,
+        };
+        Some(SharedSummary {
+            variable: self.scope[side],
+            numbering: self.numberings[side].id,
+        })
+    }
+}
+
+/// Folds into `property` the set of `neighbour` and the value of bit `bit` of the variable being
+/// folded (none for [`NO_BIT`]: a value that the variable cannot take adds nothing).
+fn add_value(property: &mut NotEqualsProperty, neighbour: &NotEqualsProperty, bit: u32) {
+    if bit == NO_BIT {
+        property.set.union(&neighbour.set);
+    } else {
+        property
+            .set
+            .union_with_and_bit(&neighbour.set, bit as usize);
     }
 }
 
@@ -474,7 +588,7 @@ mod test_not_equals {
         let mut child = ne.identity_property();
         ne.fold(&mut child, &parent, 2, true);
         assert_eq!(order_key(&ne, &child), vec![1.0]);
-        let bit = ne.val_to_bit[&2];
+        let bit = ne.numberings[0].bit(2) as usize;
         assert!(child.set.contains(bit));
     }
 

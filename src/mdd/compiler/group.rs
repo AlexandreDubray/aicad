@@ -2,22 +2,26 @@
 //! the per-layer descriptors that drive their folds and filters (`Fold`, `Filter`).
 
 use super::*;
+use crate::constraints::{Direction as PropertyDirection, SharedSummary};
+use rustc_hash::FxHashSet;
 
 /// No position: a member that is not stored at the layer looked at.
 pub(super) const NONE: u32 = u32::MAX;
 
-/// A member folded at a layer from the layer next to it: its column at the layer, the member, its
-/// column at the next layer (`NONE` if it is not stored there, and its constant stands in), and
-/// for a member in the scope of the edges between the two layers, its position in `scope` there.
+/// A column folded at a layer from the layer next to it: its position in the rows of the layer,
+/// the member that folds it (its representative), its position at the next layer (`NONE` if it
+/// is not stored there, and the member's constant stands in), and, when it folds the edges between
+/// the two layers, the member's position in `scope` there.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fold {
-    /// The column of the member in the rows of the layer.
+    /// The position of the column in the rows of the layer.
     pub(super) column: u32,
-    /// The member.
+    /// The member that folds the column.
     pub(super) member: u32,
-    /// The column of the member in the rows of the next layer, or `NONE`.
+    /// The position of the column in the rows of the next layer, or `NONE`.
     pub(super) source: u32,
-    /// The position of the member in the scope of the edges' layer, or `NONE` out of the scope.
+    /// The position of the member in the scope of the edges' layer, or `NONE` if the column
+    /// absorbs instead (out of the scope, or a shared column away from its variable's layer).
     pub(super) scope: u32,
 }
 
@@ -42,9 +46,11 @@ pub(super) struct Filter {
 /// A group holds every compiled constraint of its kind (its *members*, in the order they were
 /// given to [`Compiler::new`]). A layer stores the properties of its *live* members only, those
 /// whose scope has layers both above and at or below it (see "Live properties" in the module
-/// documentation): one flat vector per direction, made of one *row* per node, with one entry per
-/// live member in the order of the members. The row of the node at position `p` of a layer whose
-/// live members are `w` is `top_down[layer][p * w .. (p + 1) * w]`. So the properties a node
+/// documentation): one flat vector per direction, made of one *row* per node, with one entry, a
+/// *column*, per live member, or per property that several live members share (see "Shared
+/// properties" in the module documentation), in the order of the members. The row of the node at
+/// position `p` of a layer with `w` top-down columns is `top_down[layer][p * w .. (p + 1) * w]`;
+/// the bottom-up rows have their own number of columns. So the properties a node
 /// needs for a fold, a comparison or a merge are next to each other in memory, and the properties
 /// of a parent are read in order. The kind of the members, and the type of their property, are
 /// known statically: there is no trait object in the hot loops, and dispatching on the kind
@@ -58,8 +64,19 @@ pub(super) struct Group<C: Propagator> {
     pub(super) top_down: Vec<Vec<C::Property>>,
     /// Bottom-up properties, indexed like `top_down`.
     pub(super) bottom_up: Vec<Vec<C::Property>>,
-    /// Per layer, the live members, in increasing order: column `j` of a row is `live[layer][j]`.
-    pub(super) live: Vec<Vec<u32>>,
+    /// Per layer, the columns of the top-down rows, each named by its representative member (the
+    /// member that folds, merges and resets it), in increasing order. A column is one member's
+    /// property, or the property that several members share (see "Shared properties" in the
+    /// module documentation).
+    pub(super) live_down: Vec<Vec<u32>>,
+    /// Per layer, the columns of the bottom-up rows, like `live_down`.
+    pub(super) live_up: Vec<Vec<u32>>,
+    /// Per layer, the live members in increasing order, each with its top-down and bottom-up
+    /// columns: what a member reads to tell a single state and to rank nodes.
+    pub(super) live_members: Vec<Vec<LiveMember>>,
+    /// Per layer, for each bottom-up column, the `Fold` that the full bottom-up pass runs at the
+    /// first live member reading the column, keyed by that member, in increasing order.
+    pub(super) full_pass_folds: Vec<Vec<(u32, Fold)>>,
     /// Per member, its top-down property at the first layer of its scope, where it is not stored
     /// yet: the empty property at the root, the identity that absorbed the empty path below it.
     pub(super) entry: Vec<C::Property>,
@@ -70,15 +87,15 @@ pub(super) struct Group<C: Propagator> {
     pub(super) scope: Vec<Vec<u32>>,
     /// Per layer, the symbols of the values of the layer's variable for the members of `scope`.
     pub(super) symbols: Vec<Symbols<C::Symbol>>,
-    /// Per layer, the live members whose top-down property folds the edges from the layer above
-    /// (those in its scope).
+    /// Per layer, the top-down columns that fold the edges from the layer above (those whose
+    /// member has that layer in its scope, or, shared, whose variable is there).
     pub(super) top_down_folded: Vec<Vec<Fold>>,
-    /// Per layer, the live members whose top-down property absorbs the parents' (the others).
+    /// Per layer, the top-down columns that absorb the parents' (the others).
     pub(super) top_down_absorbed: Vec<Vec<Fold>>,
-    /// Per layer, the live members whose bottom-up property folds the edges to the layer below
-    /// (those in its scope).
+    /// Per layer, the bottom-up columns that fold the edges to the layer below (those whose member
+    /// has the layer in its scope, or, shared, whose variable is there).
     pub(super) bottom_up_folded: Vec<Vec<Fold>>,
-    /// Per layer, the live members whose bottom-up property absorbs the children's.
+    /// Per layer, the bottom-up columns that absorb the children's.
     pub(super) bottom_up_absorbed: Vec<Vec<Fold>>,
     /// Per layer, the members that filter the edges of the layer in `update_top_down`: those in
     /// its scope whose top-down property is stored at the layer.
@@ -240,22 +257,114 @@ pub(super) fn distinct_neighbours(
     out.dedup();
 }
 
-/// Which members of a group are stored at each layer (`live`) and which have the layer in their
-/// scope (`scope`), from which `Group::new` builds the descriptors of the folds and filters.
+/// A member stored at a layer, with the columns of the rows that hold its properties.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LiveMember {
+    /// The member.
+    pub(super) member: u32,
+    /// Its column in the top-down rows of the layer.
+    pub(super) top_down: u32,
+    /// Its column in the bottom-up rows of the layer.
+    pub(super) bottom_up: u32,
+}
+
+/// The columns of one direction: which member represents the column each member reads, and the
+/// layer of the variable of a shared column (see "Shared properties" in the module
+/// documentation).
+pub(super) struct Columns {
+    /// Per layer, the columns, by representative member, in increasing order.
+    pub(super) live: Vec<Vec<u32>>,
+    /// Per member, the representative of its column: itself, or the first member sharing it.
+    pub(super) representative: Vec<u32>,
+    /// Per member, the layer of the variable of its shared column, `NONE` for a column of its own:
+    /// the only layer whose edges a shared column folds.
+    pub(super) shared_layer: Vec<u32>,
+}
+
+impl Columns {
+    /// The columns of `direction` for `propagators`, whose properties are stored at the layers
+    /// `stored` says, with `layer_of` the layer of each variable. Members with the same
+    /// [`Propagator::shared_summary`] share a column when `share` is true; every other member has
+    /// its own.
+    fn new<C: Propagator>(
+        propagators: &[C],
+        direction: Direction,
+        stored: &[Vec<u32>],
+        layer_of: &[usize],
+        share: bool,
+    ) -> Self {
+        let summary_direction = match direction {
+            Down => PropertyDirection::TopDown,
+            Up => PropertyDirection::BottomUp,
+        };
+        let mut first_of: FxHashMap<SharedSummary, u32> = FxHashMap::default();
+        let mut representative = Vec::with_capacity(propagators.len());
+        let mut shared_layer = Vec::with_capacity(propagators.len());
+        for (member, propagator) in propagators.iter().enumerate() {
+            let member = member as u32;
+            match propagator
+                .shared_summary(summary_direction)
+                .filter(|_| share)
+            {
+                Some(summary) => {
+                    representative.push(*first_of.entry(summary).or_insert(member));
+                    shared_layer.push(layer_of[*summary.variable] as u32);
+                }
+                None => {
+                    representative.push(member);
+                    shared_layer.push(NONE);
+                }
+            }
+        }
+        let live = stored
+            .iter()
+            .map(|members| {
+                let mut columns: Vec<u32> = members
+                    .iter()
+                    .map(|&member| representative[member as usize])
+                    .collect();
+                columns.sort_unstable();
+                columns.dedup();
+                columns
+            })
+            .collect();
+        Self {
+            live,
+            representative,
+            shared_layer,
+        }
+    }
+
+    /// The column of `member` in the rows of `layer`, or `NONE` if it is not stored there.
+    pub(super) fn column(&self, layer: usize, member: u32) -> u32 {
+        let representative = self.representative[member as usize];
+        self.live
+            .get(layer)
+            .and_then(|columns| columns.binary_search(&representative).ok())
+            .map_or(NONE, |column| column as u32)
+    }
+}
+
+/// Which members of a group are stored at each layer (`stored`), which have the layer in their
+/// scope (`scope`), and the columns of each direction, from which `Group::new` builds the
+/// descriptors of the folds and filters.
 pub(super) struct Layout<'a> {
-    /// Per layer, the live members, in increasing order: the columns of the rows.
-    pub(super) live: &'a [Vec<u32>],
+    /// Per layer, the members whose properties are stored there, in increasing order.
+    pub(super) stored: &'a [Vec<u32>],
     /// Per layer, the members whose scope contains the layer, in increasing order.
     pub(super) scope: &'a [Vec<u32>],
+    /// The columns of the top-down rows.
+    pub(super) down: &'a Columns,
+    /// The columns of the bottom-up rows.
+    pub(super) up: &'a Columns,
 }
 
 impl Layout<'_> {
-    /// The column of `member` in the rows of `layer`, or `NONE` if it is not stored there.
-    pub(super) fn column(&self, layer: usize, member: u32) -> u32 {
-        self.live
+    /// True if `member` has its properties stored at `layer`.
+    fn is_stored(&self, layer: usize, member: u32) -> bool {
+        self.stored
             .get(layer)
-            .and_then(|members| members.binary_search(&member).ok())
-            .map_or(NONE, |column| column as u32)
+            .is_some_and(|members| members.binary_search(&member).is_ok())
     }
 
     /// The position of `member` in the scope of `layer`, or `NONE` if it is out of the scope.
@@ -266,32 +375,48 @@ impl Layout<'_> {
             .map_or(NONE, |position| position as u32)
     }
 
-    /// Per layer, the `Fold`s of the live members in `direction`, split into those that fold the
-    /// edges (in the scope of the edges' layer) and those that absorb the neighbours. Going down,
-    /// the edges are those from the layer above and the neighbours are parents; going up, the
-    /// edges are those of the layer and the neighbours are children.
+    /// The columns of `direction`.
+    fn columns(&self, direction: Direction) -> &Columns {
+        match direction {
+            Down => self.down,
+            Up => self.up,
+        }
+    }
+
+    /// Per layer, the `Fold`s of the columns of `direction`, split into those that fold the edges
+    /// and those that absorb the neighbours. Going down, the edges are those from the layer above
+    /// and the neighbours are parents; going up, the edges are those of the layer and the
+    /// neighbours are children. A column of one member folds the edges of the layers of its
+    /// scope; a shared column folds those of its variable's layer only, and absorbs elsewhere.
     pub(super) fn folds(&self, direction: Direction) -> (PerLayer<Fold>, PerLayer<Fold>) {
-        let layers = self.live.len();
+        let columns = self.columns(direction);
+        let layers = columns.live.len();
         let mut folded = vec![Vec::new(); layers];
         let mut absorbed = vec![Vec::new(); layers];
         for layer in 0..layers {
-            for (column, &member) in self.live[layer].iter().enumerate() {
-                // A live member is never at the root or at the sink: there is a layer on each
+            for (column, &member) in columns.live[layer].iter().enumerate() {
+                // A stored column is never at the root or at the sink: there is a layer on each
                 // side.
                 let (edges, neighbours) = match direction {
                     Down => (layer - 1, layer - 1),
                     Up => (layer, layer + 1),
                 };
+                let shared_layer = columns.shared_layer[member as usize];
+                let scope = if shared_layer == NONE || shared_layer as usize == edges {
+                    self.position(edges, member)
+                } else {
+                    NONE
+                };
                 let fold = Fold {
                     column: column as u32,
                     member,
-                    source: self.column(neighbours, member),
-                    scope: self.position(edges, member),
+                    source: columns.column(neighbours, member),
+                    scope,
                 };
                 if fold.scope == NONE {
                     debug_assert!(
                         fold.source != NONE,
-                        "an absorbing member is stored next door"
+                        "an absorbing column is stored next door"
                     );
                     absorbed[layer].push(fold);
                 } else {
@@ -302,9 +427,9 @@ impl Layout<'_> {
         (folded, absorbed)
     }
 
-    /// Per layer, the `Filter` of each member whose scope contains the layer: where its top-down
-    /// property is at the layer and its bottom-up property at the next one (`NONE` where it is
-    /// not stored, and its `entry` or `exit` stands in).
+    /// Per layer, the `Filter` of each member whose scope contains the layer: the column of its
+    /// top-down property at the layer and of its bottom-up property at the next one (`NONE` where
+    /// the member's properties are not stored, and its `entry` or `exit` stands in).
     pub(super) fn filters(&self) -> PerLayer<Filter> {
         (0..self.scope.len())
             .map(|layer| {
@@ -314,10 +439,67 @@ impl Layout<'_> {
                     .map(|(position, &member)| Filter {
                         scope: position as u32,
                         member,
-                        top_down: self.column(layer, member),
-                        bottom_up: self.column(layer + 1, member),
+                        top_down: if self.is_stored(layer, member) {
+                            self.down.column(layer, member)
+                        } else {
+                            NONE
+                        },
+                        bottom_up: if self.is_stored(layer + 1, member) {
+                            self.up.column(layer + 1, member)
+                        } else {
+                            NONE
+                        },
                     })
                     .collect()
+            })
+            .collect()
+    }
+
+    /// Per layer, the stored members with their columns.
+    pub(super) fn live_members(&self) -> PerLayer<LiveMember> {
+        self.stored
+            .iter()
+            .enumerate()
+            .map(|(layer, members)| {
+                members
+                    .iter()
+                    .map(|&member| LiveMember {
+                        member,
+                        top_down: self.down.column(layer, member),
+                        bottom_up: self.up.column(layer, member),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Per layer, the bottom-up `Fold` of each column, keyed by the first stored member that reads
+    /// it: the full bottom-up pass refolds a column once, at that member's turn.
+    pub(super) fn full_pass_folds(
+        &self,
+        folded: &PerLayer<Fold>,
+        absorbed: &PerLayer<Fold>,
+    ) -> PerLayer<(u32, Fold)> {
+        self.stored
+            .iter()
+            .enumerate()
+            .map(|(layer, members)| {
+                let mut seen = FxHashSet::default();
+                let mut out = vec![];
+                for &member in members {
+                    let column = self.up.column(layer, member);
+                    if !seen.insert(column) {
+                        continue;
+                    }
+                    let fold = folded[layer]
+                        .iter()
+                        .chain(&absorbed[layer])
+                        .find(|fold| fold.column == column)
+                        .copied()
+                        .expect("every stored column has a fold");
+                    out.push((member, fold));
+                }
+                out
             })
             .collect()
     }
@@ -327,12 +509,16 @@ impl<C: Propagator> Group<C> {
     /// An empty group of `propagators` (copies of the problem's constraints, whose variable order
     /// has already been set) for a diagram of `number_layers` layers plus the sink's. `spans`
     /// gives the first and last layer of the scope of each member (`None` for an empty scope),
-    /// and `layer_values` the values of the domain of each layer's variable (by value index).
+    /// `layer_values` the values of the domain of each layer's variable (by value index), and
+    /// `layer_of` the layer of each variable (by variable index). The members that declare the
+    /// same [`Propagator::shared_summary`] share their columns if `share` is true.
     pub(super) fn new(
         propagators: Vec<C>,
         spans: &[Span],
         layer_values: &[Vec<isize>],
+        layer_of: &[usize],
         number_layers: usize,
+        share: bool,
     ) -> Self {
         // Members, columns and positions are stored as `u32`, with `NONE` for "not stored".
         assert!(
@@ -341,7 +527,7 @@ impl<C: Propagator> Group<C> {
             propagators.len()
         );
         let (entry, exit) = Self::boundary_constants(&propagators, spans, number_layers);
-        let live: Vec<Vec<u32>> = (0..=number_layers)
+        let stored: Vec<Vec<u32>> = (0..=number_layers)
             .map(|layer| {
                 (0..spans.len() as u32)
                     .filter(|&member| is_live(spans[member as usize], layer))
@@ -359,12 +545,18 @@ impl<C: Propagator> Group<C> {
             })
             .collect();
         let symbols = Self::symbol_tables(&propagators, &scope, layer_values);
+        let down = Columns::new(&propagators, Down, &stored, layer_of, share);
+        let up = Columns::new(&propagators, Up, &stored, layer_of, share);
         let layout = Layout {
-            live: &live,
+            stored: &stored,
             scope: &scope,
+            down: &down,
+            up: &up,
         };
         let (top_down_folded, top_down_absorbed) = layout.folds(Down);
         let (bottom_up_folded, bottom_up_absorbed) = layout.folds(Up);
+        let full_pass_folds = layout.full_pass_folds(&bottom_up_folded, &bottom_up_absorbed);
+        let live_members = layout.live_members();
         let bottom_up_filters = layout.filters();
         // `update_top_down` filters with the property it has just refolded: only the members
         // whose top-down property is stored at the layer.
@@ -378,7 +570,13 @@ impl<C: Propagator> Group<C> {
                     .collect()
             })
             .collect();
-        let widest = live.iter().map(Vec::len).max().unwrap_or(0);
+        let widest = down
+            .live
+            .iter()
+            .chain(&up.live)
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
         let scratch: Vec<C::Property> = (0..widest)
             .map(|_| match propagators.first() {
                 Some(propagator) => propagator.identity_property(),
@@ -388,7 +586,10 @@ impl<C: Propagator> Group<C> {
         Self {
             top_down: vec![Vec::new(); number_layers + 1],
             bottom_up: vec![Vec::new(); number_layers + 1],
-            live,
+            live_down: down.live,
+            live_up: up.live,
+            live_members,
+            full_pass_folds,
             entry,
             exit,
             scope,
@@ -472,9 +673,14 @@ impl<C: Propagator> Group<C> {
             .collect()
     }
 
-    /// The number of live members of `layer`, which is the length of its rows.
-    pub(super) fn width(&self, layer: usize) -> usize {
-        self.live[layer].len()
+    /// The number of columns of the top-down rows of `layer`.
+    pub(super) fn width_down(&self, layer: usize) -> usize {
+        self.live_down[layer].len()
+    }
+
+    /// The number of columns of the bottom-up rows of `layer`.
+    pub(super) fn width_up(&self, layer: usize) -> usize {
+        self.live_up[layer].len()
     }
 
     /// Drops the properties of every layer. Used when the diagram turns out to be unsatisfiable.
@@ -483,20 +689,19 @@ impl<C: Propagator> Group<C> {
         self.bottom_up.clear();
     }
 
-    /// Appends the row of a new node at the end of `layer`: the identity for every live member,
+    /// Appends the rows of a new node at the end of `layer`: the identity in every column,
     /// which no path reaches, so that the node's first fold always counts as a change and its
-    /// edges and children get propagated. The root and the sink have no live member.
+    /// edges and children get propagated. The root and the sink have no column.
     pub(super) fn push_node(&mut self, layer: usize) {
-        let width = self.width(layer);
-        let top_down = &mut self.top_down[layer];
-        let bottom_up = &mut self.bottom_up[layer];
-        // Room for one row: the first row of a layer gets an allocation of exactly its size.
-        top_down.reserve(width);
-        bottom_up.reserve(width);
-        for &member in &self.live[layer] {
-            let propagator = &self.propagators[member as usize];
-            top_down.push(propagator.identity_property());
-            bottom_up.push(propagator.identity_property());
+        for (table, live) in [
+            (&mut self.top_down[layer], &self.live_down[layer]),
+            (&mut self.bottom_up[layer], &self.live_up[layer]),
+        ] {
+            // Room for one row: the first row of a layer gets an allocation of exactly its size.
+            table.reserve(live.len());
+            for &member in live {
+                table.push(self.propagators[member as usize].identity_property());
+            }
         }
     }
 
@@ -509,12 +714,12 @@ impl<C: Propagator> Group<C> {
     /// are copied.
     pub(super) fn fold_parents(&mut self, mdd: &LayeredMdd, target: NodeIndex) -> bool {
         let NodeIndex(layer, index) = target;
-        let width = self.width(layer);
+        let width = self.width_down(layer);
         if width == 0 {
             return false;
         }
         let parent_layer = layer - 1;
-        let parent_width = self.width(parent_layer);
+        let parent_width = self.width_down(parent_layer);
         let Self {
             propagators,
             top_down,
@@ -586,11 +791,11 @@ impl<C: Propagator> Group<C> {
     /// the children, once per distinct child (see [`Group::fold_parents`]).
     pub(super) fn fold_children(&mut self, mdd: &LayeredMdd, target: NodeIndex) -> bool {
         let NodeIndex(layer, index) = target;
-        let width = self.width(layer);
+        let width = self.width_up(layer);
         if width == 0 {
             return false;
         }
-        let child_width = self.width(layer + 1);
+        let child_width = self.width_up(layer + 1);
         let Self {
             propagators,
             bottom_up,
@@ -638,17 +843,14 @@ impl<C: Propagator> Group<C> {
         member: u32,
     ) {
         let NodeIndex(layer, index) = target;
-        // The member's `Fold` of the layer, if it is stored there: one of the two lists.
-        let fold = [
-            &self.bottom_up_folded[layer],
-            &self.bottom_up_absorbed[layer],
-        ]
-        .into_iter()
-        .find_map(|folds| folds.iter().find(|fold| fold.member == member))
-        .copied();
+        // The `Fold` of the member's column, if it is the first member reading that column.
+        let fold = self.full_pass_folds[layer]
+            .binary_search_by_key(&member, |&(first, _)| first)
+            .ok()
+            .map(|at| self.full_pass_folds[layer][at].1);
         if let Some(fold) = fold {
-            let width = self.width(layer);
-            let child_width = self.width(layer + 1);
+            let width = self.width_up(layer);
+            let child_width = self.width_up(layer + 1);
             let Self {
                 propagators,
                 bottom_up,
@@ -689,9 +891,9 @@ impl<C: Propagator> Group<C> {
     /// listed until the next compaction.
     pub(super) fn filter(&self, mdd: &mut LayeredMdd, target: NodeIndex, filters: &[Filter]) {
         let NodeIndex(layer, index) = target;
-        let row = row_of(&self.top_down[layer], index, self.width(layer));
+        let row = row_of(&self.top_down[layer], index, self.width_down(layer));
         let children = &self.bottom_up[layer + 1];
-        let child_width = self.width(layer + 1);
+        let child_width = self.width_up(layer + 1);
         for filter in filters {
             let member = filter.member as usize;
             let parent_property = if filter.top_down == NONE {
@@ -734,10 +936,12 @@ impl<C: Propagator> Group<C> {
     /// Joins, in both directions, the row of the node at `from` into the row of the node at
     /// `into`, both in `layer`.
     pub(super) fn merge_nodes(&mut self, layer: usize, from: usize, into: usize) {
-        let width = self.width(layer);
         let propagators = &self.propagators;
-        let live = &self.live[layer];
-        for table in [&mut self.top_down, &mut self.bottom_up] {
+        for (table, live) in [
+            (&mut self.top_down, &self.live_down[layer]),
+            (&mut self.bottom_up, &self.live_up[layer]),
+        ] {
+            let width = live.len();
             let properties = &mut table[layer];
             let (from_row, into_row) = if from < into {
                 let (left, right) = properties.split_at_mut(into * width);
@@ -757,30 +961,30 @@ impl<C: Propagator> Group<C> {
     /// Feeds the properties `collapse` compares, the live ones of `layer`, of the node at
     /// `position` into `state`.
     pub(super) fn hash_node<H: Hasher>(&self, layer: usize, position: usize, state: &mut H) {
-        let width = self.width(layer);
-        let rows = position * width..(position + 1) * width;
-        self.top_down[layer][rows.clone()].hash(state);
-        self.bottom_up[layer][rows].hash(state);
+        let (down, up) = (self.width_down(layer), self.width_up(layer));
+        self.top_down[layer][position * down..(position + 1) * down].hash(state);
+        self.bottom_up[layer][position * up..(position + 1) * up].hash(state);
     }
 
     /// True if the nodes at positions `a` and `b` of `layer` have equal live properties.
     pub(super) fn same_nodes(&self, layer: usize, a: usize, b: usize) -> bool {
-        let width = self.width(layer);
-        let (a, b) = (a * width..(a + 1) * width, b * width..(b + 1) * width);
-        self.top_down[layer][a.clone()] == self.top_down[layer][b.clone()]
-            && self.bottom_up[layer][a] == self.bottom_up[layer][b]
+        let (down, up) = (self.width_down(layer), self.width_up(layer));
+        self.top_down[layer][a * down..(a + 1) * down]
+            == self.top_down[layer][b * down..(b + 1) * down]
+            && self.bottom_up[layer][a * up..(a + 1) * up]
+                == self.bottom_up[layer][b * up..(b + 1) * up]
     }
 
     /// True if every live top-down property of the node at `position` of `layer` is a single
     /// state.
     pub(super) fn single_state(&self, layer: usize, position: usize) -> bool {
-        let width = self.width(layer);
-        self.top_down[layer][position * width..(position + 1) * width]
-            .iter()
-            .zip(&self.live[layer])
-            .all(|(property, &member)| {
-                self.propagators[member as usize].is_single_state(property, layer)
-            })
+        // Member by member: a shared column is a single state for some members and not for
+        // others (a member whose second variable is above the layer is settled).
+        let row = row_of(&self.top_down[layer], position, self.width_down(layer));
+        self.live_members[layer].iter().all(|live| {
+            self.propagators[live.member as usize]
+                .is_single_state(&row[live.top_down as usize], layer)
+        })
     }
 
     /// Writes into the scratch row (or the second scratch row, with `second`) the live top-down
@@ -793,7 +997,7 @@ impl<C: Propagator> Group<C> {
         second: bool,
     ) {
         let NodeIndex(parent_layer, parent) = mdd[edge].from();
-        let parent_width = self.width(parent_layer);
+        let parent_width = self.width_down(parent_layer);
         let Self {
             propagators,
             top_down,
@@ -832,50 +1036,59 @@ impl<C: Propagator> Group<C> {
 
     /// Feeds into `state` the properties [`Group::through_edge`] wrote into the scratch row.
     pub(super) fn hash_scratch<H: Hasher>(&self, layer: usize, state: &mut H) {
-        self.scratch[..self.width(layer)].hash(state);
+        self.scratch[..self.width_down(layer)].hash(state);
     }
 
     /// True if the two scratch rows agree on the live members of `layer`.
     pub(super) fn scratches_agree(&self, layer: usize) -> bool {
-        let width = self.width(layer);
+        let width = self.width_down(layer);
         self.scratch[..width] == self.split_scratch[..width]
     }
 
-    /// Appends to `out` the coordinates that place the properties of the live member in `column`
-    /// at the node at `position` of `layer` in its state space: the keys of the top-down property,
-    /// then of the bottom-up one.
+    /// Appends to `out` the coordinates that place the properties of the `live`-th stored member
+    /// of `layer` (in `live_members`) at the node at `position` in its state space: the keys of
+    /// the top-down property, then of the bottom-up one. A shared property is placed once per
+    /// member that reads it, so the keys are those the members would have with properties of
+    /// their own.
     pub(super) fn push_order_keys(
         &self,
         layer: usize,
         position: usize,
-        column: usize,
+        live: usize,
         out: &mut Vec<f64>,
     ) {
-        let index = position * self.width(layer) + column;
-        let propagator = &self.propagators[self.live[layer][column] as usize];
-        propagator.push_order_key(&self.top_down[layer][index], out);
-        propagator.push_order_key(&self.bottom_up[layer][index], out);
+        let LiveMember {
+            member,
+            top_down,
+            bottom_up,
+        } = self.live_members[layer][live];
+        let propagator = &self.propagators[member as usize];
+        let down = position * self.width_down(layer) + top_down as usize;
+        let up = position * self.width_up(layer) + bottom_up as usize;
+        propagator.push_order_key(&self.top_down[layer][down], out);
+        propagator.push_order_key(&self.bottom_up[layer][up], out);
     }
 
     /// Moves, in both directions of `layer`, the row of every node at `index` to `remap[index]`,
     /// which keeps the order (`remap[index] <= index`), and drops the rows of the nodes that
     /// `remap` leaves out. `kept` is the number of rows left.
     pub(super) fn compact_layer(&mut self, layer: usize, remap: &[Option<usize>], kept: usize) {
-        let width = self.width(layer);
-        apply_numbering(&mut self.top_down[layer], remap, kept, width);
-        apply_numbering(&mut self.bottom_up[layer], remap, kept, width);
+        let (down, up) = (self.width_down(layer), self.width_up(layer));
+        apply_numbering(&mut self.top_down[layer], remap, kept, down);
+        apply_numbering(&mut self.bottom_up[layer], remap, kept, up);
     }
 
     /// Panics unless both vectors of `layer` hold one row per node of the layer, `nodes` of them.
     /// See [`Compiler::check_invariants`].
     #[cfg(any(test, debug_assertions))]
     pub(super) fn check_rows(&self, layer: usize, nodes: usize) {
-        let expected = nodes * self.width(layer);
+        let expected = (nodes * self.width_down(layer), nodes * self.width_up(layer));
         assert_eq!(
             (self.top_down[layer].len(), self.bottom_up[layer].len()),
-            (expected, expected),
-            "layer {layer}: the property rows are not one per node ({nodes} nodes of width {})",
-            self.width(layer)
+            expected,
+            "layer {layer}: the property rows are not one per node ({nodes} nodes of widths {} and {})",
+            self.width_down(layer),
+            self.width_up(layer)
         );
     }
 
@@ -886,8 +1099,8 @@ impl<C: Propagator> Group<C> {
         layer: usize,
         release: fn(&mut Vec<C::Property>, usize),
     ) {
-        let width = self.width(layer).max(1);
-        release(&mut self.top_down[layer], width);
-        release(&mut self.bottom_up[layer], width);
+        let (down, up) = (self.width_down(layer).max(1), self.width_up(layer).max(1));
+        release(&mut self.top_down[layer], down);
+        release(&mut self.bottom_up[layer], up);
     }
 }

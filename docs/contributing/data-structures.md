@@ -297,15 +297,18 @@ member live at the layer.
 In a group, `top_down[l]` is one flat `Vec<C::Property>`:
 
 - **Rows.** Each node of the layer owns a contiguous *row*, in node order.
-- **Columns.** A row has one entry per member live at the layer, in member order. `live[l]` names
-  the members, so the width of a row is `w = live[l].len()`, and column `j` is member
-  `live[l][j]`.
-- **Indexing.** The property of member `live[l][j]` at node `(l, p)` is
-  `top_down[l][p · w + j]`.
+- **Columns.** A row has one entry per member live at the layer, in member order, except where
+  members share a property (see [](#ds-shared-properties)). `live_down[l]` names the columns of
+  the top-down rows by the member that represents each, so the width of a row is
+  `w = live_down[l].len()`, and column `j` belongs to member `live_down[l][j]` and to the members
+  that share it.
+- **Indexing.** The property in column `j` at node `(l, p)` is `top_down[l][p · w + j]`.
 
-`bottom_up` is laid out the same way. Layers where no member is live have empty vectors (width 0).
-In Figure 7, `NotEquals` has width 2 at layer 1 (c0 and c2) and width 1 at layers 2 and 3 (c2
-only), while `AllDifferent` has width 0 at layer 1.
+`bottom_up` is laid out the same way, with its own columns, `live_up[l]`. Layers where no member
+is live have empty vectors (width 0). Figure 7 draws one column per member: `NotEquals` has two
+members live at layer 1 (c0 and c2) and one at layers 2 and 3 (c2 only), while `AllDifferent` has
+none at layer 1. In the compiler, c0 and c2 also share their top-down column at layer 1, since
+both are about `x0` there; their bottom-up columns differ (`x1` and `x3`).
 
 This layout serves the three things the compiler does to nodes:
 
@@ -320,7 +323,9 @@ moves rows with the same remap as the nodes.
 |---|---|---|
 | `propagators: Vec<C>` | member | the cloned constraints |
 | `top_down`, `bottom_up: Vec<Vec<C::Property>>` | layer | the rows, see above |
-| `live: Vec<Vec<u32>>` | layer | the members stored at the layer: the columns |
+| `live_down`, `live_up: Vec<Vec<u32>>` | layer | the columns of each direction, by representative member |
+| `live_members: Vec<Vec<LiveMember>>` | layer | the members stored at the layer, with their top-down and bottom-up columns |
+| `full_pass_folds: Vec<Vec<(u32, Fold)>>` | layer | the bottom-up fold of each column, at the first member that reads it (the full pass) |
 | `entry`, `exit: Vec<C::Property>` | member | the constants of [](#ds-live-properties) |
 | `scope: Vec<Vec<u32>>` | layer | the members whose scope contains the layer |
 | `symbols: Vec<Vec<C::Symbol>>` | layer | `symbols[l][i · domain + v]`: symbol of value `v` for the `i`-th member of `scope[l]` |
@@ -336,8 +341,9 @@ Some state lives on the `Compiler`, outside the groups:
 - `locate[c] = (group, member)` finds a constraint.
 - `full_pass[l]` lists, in constraint order, the constraints that the full bottom-up pass visits
   at layer `l`.
-- `order_keys[l]` lists, in constraint order, the `(group, column)` of each live constraint. These
-  are the keys of `MergeHeuristic::StateSimilarity`.
+- `order_keys[l]` lists, in constraint order, the group of each live constraint and its position
+  in the group's `live_members[l]`. These are the keys of `MergeHeuristic::StateSimilarity`, one
+  top-down and one bottom-up per constraint, shared columns included.
 
 Both lists keep the constraint order, so grouping by kind does not change the results that depend
 on that order (see "Property layout" in the compiler's module documentation).
@@ -355,6 +361,30 @@ still compares the rows, so a collision costs one comparison and never causes a 
 `f64` mapped to a `u64` in `total_cmp` order. It drops the columns that are equal on every node
 of the layer, which never decide a lexicographic comparison, and sorts the node positions. Ties
 keep the order of the layer.
+
+(ds-shared-properties)=
+## Shared properties
+
+A binary constraint `x ≠ y`, with `x` first in the order, stores at the layers between `x` and `y`
+the set of values of `x` (top-down) and of `y` (bottom-up). Neither depends on the other
+variable: every `NotEquals` on `x` has the same top-down property. A constraint says so with
+`Propagator::shared_summary`, which names the variable and the numbering of its values, and the
+group stores one column for all the members with the same summary in a direction. On a graph
+colouring, about ten times fewer columns.
+
+- `Group::new` builds the columns of each direction (`Columns`): the *representative* of a column
+  is its first member. A shared column is stored where any of its members is.
+- The representative starts, resets, folds and merges the column. A shared column folds the edges
+  of its variable's layer only, and absorbs at the other layers. So `Fold.scope` is `NONE` for a
+  shared column away from its variable, even where the representative has its other variable.
+- Every member reads it: its `Filter` points to the columns it reads, `single_state` and the order
+  keys go member by member through `live_members`.
+- The order keys repeat a shared column once per member, so `StateSimilarity` sees the keys it
+  would see without sharing, and the diagram is the same. `Compiler::new_without_sharing` (tests
+  only) builds the compiler without sharing, and the tests compare the two.
+
+How a binary constraint opts in is in the "Binary constraints" section of the `constraints` module
+documentation.
 
 (ds-folding)=
 ## Folding

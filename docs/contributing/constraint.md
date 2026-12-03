@@ -46,6 +46,28 @@ therefore has to be added to this crate; it cannot be plugged in from another on
 8. **Document it** where users look: the docstring of the Python function (with a small doctest)
    and, if it opens a new kind of model, a sentence in the modelling chapter of the Python and Rust guides.
 
+## Binary constraints
+
+A constraint on two variables `x` and `y` (with `x` first in the order) can only hold, between
+their layers, the values of `x` going down and the values of `y` going up. Those properties do
+not depend on the other variable, so every binary constraint on `x` computes the same top-down
+property, and the compiler can store it once for all of them. A graph colouring has tens of
+`NotEquals` per variable, and stores about ten times fewer properties this way.
+
+To get this, a binary constraint implements `Propagator::shared_summary`. `NotEquals`
+(`src/constraints/not_equals.rs`) is the model to follow. The requirements are listed in the
+"Binary constraints" section of the `aicad::constraints` module documentation:
+
+- number the values of each variable on their own, the same in every constraint on it;
+- use both bits of a value as its symbol, one per numbering;
+- fold top-down with the first variable's bit and bottom-up with the second's;
+- filter against the other side.
+
+They come with a law (law 8) and two tests to extend: `constraints_that_share_a_summary_compute_the_same_property`
+in `src/constraints/test_contract.rs`, and `shared_properties_give_the_diagram_of_properties_of_their_own`
+in `src/mdd/compiler/test_mdd.rs`. A constraint on more than two variables keeps the default,
+`None`. How the compiler stores shared properties is in [](data-structures.md), "Shared properties".
+
 ## Worked example: `Sum`
 
 `Sum` ($\sum_i x_i = t$) is the smallest constraint that needs a real summary, so every step above can be

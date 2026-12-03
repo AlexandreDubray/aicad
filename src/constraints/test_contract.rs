@@ -1563,3 +1563,121 @@ fn the_property_of_a_single_path_is_a_single_state() {
         }
     }
 }
+
+// ----------------------------------------------------------------------------------------
+// Shared summaries (law 8)
+// ----------------------------------------------------------------------------------------
+
+/// The summary `constraint` shares in `direction`, if any.
+fn shared_summary_of(constraint: &dyn Constraint, direction: Direction) -> Option<SharedSummary> {
+    let any = top_down(constraint, &[]);
+    with_constraint!(constraint, &any, |c, _p| c.shared_summary(direction))
+}
+
+#[test]
+fn only_the_binary_constraints_share_a_summary() {
+    for instance in instances() {
+        let c = instance.constraint.as_ref();
+        let shares = c.as_any().is::<NotEquals>() && c.scope()[0] != c.scope()[1];
+        for direction in [Direction::TopDown, Direction::BottomUp] {
+            assert_eq!(
+                shared_summary_of(c, direction).is_some(),
+                shares,
+                "{}, {direction:?}",
+                instance.name
+            );
+        }
+    }
+}
+
+#[test]
+fn constraints_that_share_a_summary_compute_the_same_property() {
+    // Four variables with overlapping, shifted and disjoint domains, and every NotEquals between
+    // them, in every order: wherever two constraints declare the same summary and both store their
+    // properties, the properties of every path, and their merges, must be equal.
+    let domains: Vec<Vec<isize>> = vec![vec![0, 1, 2], vec![1, 2, 3, 4], vec![0, 2], vec![5, 6]];
+    let mut problem = Problem::default();
+    let vars: Vec<VariableIndex> = domains
+        .iter()
+        .map(|d| problem.add_variable(d.clone()))
+        .collect();
+    let pairs: Vec<(usize, usize)> = (0..4)
+        .flat_map(|i| (0..4).filter(move |&j| j != i).map(move |j| (i, j)))
+        .collect();
+    let mut orders: Vec<Vec<usize>> = vec![vec![]];
+    for _ in 0..4 {
+        let mut longer = vec![];
+        for order in &orders {
+            for v in (0..4).filter(|v| !order.contains(v)) {
+                let mut next = order.clone();
+                next.push(v);
+                longer.push(next);
+            }
+        }
+        orders = longer;
+    }
+    let mut compared = 0;
+    for order in &orders {
+        let ordered: Vec<VariableIndex> = order.iter().map(|&v| vars[v]).collect();
+        let layer_domains: Vec<Vec<isize>> = order.iter().map(|&v| domains[v].clone()).collect();
+        let constraints: Vec<NotEquals> = pairs
+            .iter()
+            .map(|&(i, j)| {
+                let mut ne = NotEquals::new(vars[i], vars[j], &problem);
+                ne.update_variable_ordering(&ordered);
+                ne
+            })
+            .collect();
+        // The layers where a constraint stores its properties: after its first layer, down to
+        // its last one.
+        let span = |c: &NotEquals| {
+            let layers: Vec<usize> = (0..4).filter(|&l| c.is_layer_in_scope(l)).collect();
+            (layers[0], layers[layers.len() - 1])
+        };
+        let paths = assignments(&Instance {
+            name: "four variables",
+            domains: layer_domains.clone(),
+            constraint: Box::new(constraints[0].clone()),
+            type_id: TypeId::of::<NotEquals>(),
+            scope_len: 2,
+            complete: true,
+        });
+        for (a, b) in constraints
+            .iter()
+            .flat_map(|a| constraints.iter().map(move |b| (a, b)))
+        {
+            for direction in [Direction::TopDown, Direction::BottomUp] {
+                let (Some(sa), Some(sb)) =
+                    (a.shared_summary(direction), b.shared_summary(direction))
+                else {
+                    continue;
+                };
+                if sa != sb {
+                    continue;
+                }
+                let ((first_a, last_a), (first_b, last_b)) = (span(a), span(b));
+                for layer in first_a.max(first_b) + 1..=last_a.min(last_b) {
+                    let property = |c: &NotEquals, t: &[isize]| match direction {
+                        Direction::TopDown => top_down(c, &t[..layer]),
+                        Direction::BottomUp => bottom_up(c, layer, t),
+                    };
+                    for (k, t) in paths.iter().enumerate() {
+                        let (pa, pb) = (property(a, t), property(b, t));
+                        assert!(
+                            pa == pb,
+                            "{order:?}, layer {layer}, {t:?}: {pa:?} != {pb:?}"
+                        );
+                        let u = &paths[(k * 7 + 3) % paths.len()];
+                        let (ma, mb) = (
+                            merged(a, &pa, &property(a, u)),
+                            merged(b, &pb, &property(b, u)),
+                        );
+                        assert!(ma == mb, "{order:?}, layer {layer}, {t:?} and {u:?}");
+                        compared += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(compared > 0, "the law was never exercised");
+}

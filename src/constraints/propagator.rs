@@ -14,7 +14,8 @@
 //! - [`Property`] is the state itself, and nothing else: plain data, compared with the standard
 //!   [`PartialEq`] and hashed with the standard [`Hash`] (which also lets properties be
 //!   deduplicated in hash-based collections). It holds no data of its constraint: the compiler
-//!   stores one property per node, per constraint and per direction, often millions of them, so
+//!   stores one property per node, per constraint and per direction (fewer for the binary
+//!   constraints, which share theirs: see [`Propagator::shared_summary`]), often millions of them, so
 //!   every byte counts, and a shared pointer would also cost an atomic operation per copy.
 //! - [`Propagator`] is implemented by a constraint and names `type Property` and `type Symbol`.
 //!   It holds every operation on the properties, since they need the constraint's own data (a
@@ -78,6 +79,28 @@ use super::sealed;
 pub trait Property:
     Clone + Eq + Hash + std::fmt::Debug + deepsize::DeepSizeOf + Send + Sync + sealed::Sealed
 {
+}
+
+/// The direction of a property: summarising the paths that reach a node (top-down) or the
+/// paths that leave it (bottom-up). See [`Propagator::shared_summary`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// The top-down property, folded from the parents.
+    TopDown,
+    /// The bottom-up property, folded from the children.
+    BottomUp,
+}
+
+/// What a property shared by several constraints summarises: the values that one variable takes
+/// on the paths, written in one numbering of its values. See [`Propagator::shared_summary`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SharedSummary {
+    /// The variable whose values the property holds.
+    pub variable: crate::modelling::VariableIndex,
+    /// An identifier of the numbering of the variable's values in the property (for instance a
+    /// hash of the domain it was built from): two constraints share a property only if they write
+    /// it the same way.
+    pub numbering: u64,
 }
 
 /// A constraint seen by the compiler: the typed half of [`Constraint`], which names the property
@@ -187,4 +210,28 @@ pub trait Propagator: Constraint + sealed::Sealed {
         layer: usize,
         symbol: Self::Symbol,
     ) -> bool;
+
+    /// What the property stored in `direction` summarises, if it is the same for other
+    /// constraints of this kind: then the compiler stores it once and lets all of them read it.
+    /// `None` (the default) if the property depends on the constraint. Called after
+    /// [`update_variable_ordering`](Constraint::update_variable_ordering), since it may depend on
+    /// the order.
+    ///
+    /// The point is the binary constraints (see "Binary constraints" in the
+    /// [module documentation](crate::constraints)): between the layers of its two variables, the
+    /// top-down property of `x ≠ y` is the set of values of `x`, the same for every `x ≠ ·`.
+    ///
+    /// Returning `Some(s)` is a promise (law 8 of [`constraints`](crate::constraints)): two
+    /// constraints of this kind that return the same `s` for `direction` compute the same
+    /// property in that direction at every layer where both store it, on any diagram. For that,
+    /// the variable of `s` must be the only one whose edges they fold in that direction while the
+    /// property is stored, with the same symbols for its values, and they absorb everything else
+    /// the same way. The compiler then folds the shared property with one of them, at the layer
+    /// of the variable only, and absorbs at the other layers; it merges it, resets it and starts
+    /// it with that same constraint, and every constraint reads it to filter, to tell a single
+    /// state and to rank nodes.
+    fn shared_summary(&self, direction: Direction) -> Option<SharedSummary> {
+        let _ = direction;
+        None
+    }
 }

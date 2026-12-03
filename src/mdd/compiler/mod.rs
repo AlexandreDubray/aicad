@@ -77,9 +77,10 @@
 //!
 //! The properties are grouped by kind of constraint: all the `NotEquals` of the diagram form one
 //! group, all its `Regular` another, and so on (a `Group`, at most one per kind). In a group, a
-//! layer's properties are one flat vector per direction, with one *row* per node and one entry per
-//! constraint of the group live at the layer; the order of the constraints in a row is their order
-//! in [`Compiler::new`]. So everything the compiler does to a node (fold its parents, compare it with
+//! layer's properties are one flat vector per direction, with one *row* per node and one entry, a
+//! *column*, per constraint of the group live at the layer, or per property that several of them
+//! share (see "Shared properties" below); the columns are in the order of the constraints in
+//! [`Compiler::new`], a shared one at the place of its first constraint. So everything the compiler does to a node (fold its parents, compare it with
 //! another, merge two nodes, copy it in a split) reads and writes rows, in memory order, and a fold
 //! over the parents reads each parent's row in order: the diagram's working set stays in the cache.
 //! The kind is dispatched once per group, so the loops over a row are monomorphic.
@@ -90,6 +91,36 @@
 //! only compared for equality. The one pass where the order matters, the full bottom-up pass that
 //! filters each constraint right after folding it (so the next one folds over fewer children),
 //! keeps the order of the constraints, as do the keys of the merge heuristic.
+//!
+//! ### Shared properties
+//!
+//! Constraints of a kind that declare the same [`Propagator::shared_summary`] for a direction
+//! compute the same property in that direction wherever both store it (law 8 of
+//! [`constraints`](crate::constraints)). Their properties in that direction are one column. This
+//! is for the binary constraints (see "Binary constraints" in [`constraints`](crate::constraints)):
+//! the top-down property of every `NotEquals` on `x`, below the layer of `x`, is the set of values
+//! of `x`. On a graph colouring, a layer then stores one property per variable instead of one per
+//! edge, about ten times fewer.
+//!
+//! - **Columns per direction.** A constraint shares its top-down property with the constraints on
+//!   its first variable, and its bottom-up one with those on its second, so a row has its own
+//!   columns in each direction: `live_down` and `live_up`. Each column is named by its
+//!   *representative*, the first constraint that reads it; a shared column is stored at the
+//!   layers where one of its constraints is.
+//! - **The representative writes, every constraint reads.** The representative starts, resets,
+//!   folds and merges the column. A shared column folds the edges of its variable's layer only, and
+//!   absorbs elsewhere: at the layer of another constraint's second variable, that constraint
+//!   would fold the edge, but its property is no longer stored below that layer, while the shared
+//!   one still is for the others. Each constraint filters with the columns it reads (its `Filter`
+//!   holds them), tells a single state, and gives its order keys from them (`live_members`).
+//! - **The keys of the merge heuristic are those without sharing**: one top-down and one
+//!   bottom-up key per live constraint, read from the shared column. So the merges, and the
+//!   diagram, are those of properties of their own; the tests compile the same problems both
+//!   ways (`Compiler::new_without_sharing`) and compare the diagrams.
+//! - **The full bottom-up pass folds a shared column once**, at the turn of the first constraint
+//!   that reads it. The constraints after it filter with a property folded over children that the
+//!   filters in between may have removed since: it can only be looser, so the filtering is sound,
+//!   and `settle` repeats the passes until nothing is removed.
 //!
 //! ## Refinement
 //!
@@ -329,8 +360,8 @@ pub struct Compiler {
     /// at the layer (whose bottom-up property is folded) and those whose scope contains it (which
     /// filter its edges).
     full_pass: Vec<Vec<ConstraintIndex>>,
-    /// Per layer, the group and the column of each constraint live there, in the order of the
-    /// constraints: the order of the keys of the merge heuristic.
+    /// Per layer, the group of each constraint live there and its position among the live members
+    /// of the group, in the order of the constraints: the order of the keys of the merge heuristic.
     order_keys: Vec<Vec<(usize, usize)>>,
     /// Per layer and per node position, the hash of the node's live properties in every group
     /// (both directions), or `UNKNOWN_HASH` if the properties changed since it was computed. Kept
@@ -375,6 +406,27 @@ impl Compiler {
         heuristic: CompilationHeuristic,
         constraints: &[ConstraintIndex],
     ) -> Self {
+        Self::build(problem, heuristic, constraints, true)
+    }
+
+    /// [`Compiler::new`] with every constraint keeping properties of its own: the reference the
+    /// tests compare the shared properties with.
+    #[cfg(test)]
+    pub(crate) fn new_without_sharing(
+        problem: Arc<Problem>,
+        heuristic: CompilationHeuristic,
+        constraints: &[ConstraintIndex],
+    ) -> Self {
+        Self::build(problem, heuristic, constraints, false)
+    }
+
+    /// [`Compiler::new`], with shared properties if `share` is true.
+    fn build(
+        problem: Arc<Problem>,
+        heuristic: CompilationHeuristic,
+        constraints: &[ConstraintIndex],
+        share: bool,
+    ) -> Self {
         let CompilationHeuristic {
             ordering,
             merge: merge_heuristic,
@@ -399,8 +451,18 @@ impl Compiler {
             .iter()
             .map(|&variable| problem[variable].iter_domain().collect())
             .collect();
-        let (groups, locate, order_keys) =
-            build_groups(constraints, &spans, &layer_values, number_layers);
+        let mut layer_of = vec![usize::MAX; problem.number_variables()];
+        for (layer, &variable) in order.iter().enumerate() {
+            layer_of[*variable] = layer;
+        }
+        let (groups, locate, order_keys) = build_groups(
+            constraints,
+            &spans,
+            &layer_values,
+            &layer_of,
+            number_layers,
+            share,
+        );
         let mut compiler = Self {
             mdd: LayeredMdd::with_layers(problem, number_layers),
             snapshot: OnceLock::new(),
@@ -475,9 +537,9 @@ impl Compiler {
         (0..self.locate.len())
             .filter(|&c| {
                 let (group, member) = self.locate[c];
-                group!(&self.groups[group], |group| group.live[layer]
-                    .binary_search(&(member as u32))
-                    .is_ok())
+                group!(&self.groups[group], |group| group.live_members[layer]
+                    .iter()
+                    .any(|live| live.member == member as u32))
             })
             .map(ConstraintIndex)
             .collect()

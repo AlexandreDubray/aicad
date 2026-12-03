@@ -60,7 +60,9 @@ macro_rules! define_kinds {
             constraints: &[Box<dyn Constraint>],
             spans: &[Span],
             layer_values: &[Vec<isize>],
+            layer_of: &[usize],
             number_layers: usize,
+            share: bool,
         ) -> Kind {
             // Downcasts once, here: from now on every member's kind is static.
             let mut position = 0;
@@ -75,7 +77,14 @@ macro_rules! define_kinds {
                                 .clone()
                         })
                         .collect();
-                    return Kind::$kind(Group::new(members, spans, layer_values, number_layers));
+                    return Kind::$kind(Group::new(
+                        members,
+                        spans,
+                        layer_values,
+                        layer_of,
+                        number_layers,
+                        share,
+                    ));
                 }
                 position += 1;
             )*
@@ -116,7 +125,9 @@ for_each_kind!(define_group_macro, $);
 /// order of `constraints`. `spans` gives the first and last layer of each constraint's scope, and
 /// `layer_values` the values of the variable of each layer, by value index. Returns the groups
 /// with, for each constraint, its group and its position in the group, and for each layer, the
-/// group and the column of each constraint live there, in the order of the constraints.
+/// group of each constraint live there and its position among the live members of the group, in
+/// the order of the constraints. `layer_of` gives the layer of each variable, and `share` whether
+/// members may share their properties (see "Shared properties" in the module documentation).
 ///
 /// # Panics
 ///
@@ -126,7 +137,9 @@ pub(super) fn build_groups(
     constraints: Vec<Box<dyn Constraint>>,
     spans: &[Span],
     layer_values: &[Vec<isize>],
+    layer_of: &[usize],
     number_layers: usize,
+    share: bool,
 ) -> Groups {
     // The kind of each constraint, as its position in the list of `for_each_kind!`.
     let kind_of = |constraint: &dyn Constraint| -> usize {
@@ -153,8 +166,9 @@ pub(super) fn build_groups(
         locate.push((group, sizes[group]));
         sizes[group] += 1;
     }
-    // Per layer, the group and column of the live constraints, in their order: a constraint's
-    // column is the number of live members of its group before it.
+    // Per layer, the group of the live constraints and their position among the live members of
+    // their group (`Group::live_members`), in the order of the constraints: a constraint's
+    // position is the number of live members of its group before it.
     let live = |layer: usize, index: usize| is_live(spans[index], layer);
     let order_keys = (0..=number_layers)
         .map(|layer| {
@@ -185,7 +199,9 @@ pub(super) fn build_groups(
                 constraints,
                 &member_spans[group],
                 layer_values,
+                layer_of,
                 number_layers,
+                share,
             )
         })
         .collect();
@@ -193,5 +209,5 @@ pub(super) fn build_groups(
 }
 
 /// What `build_groups` returns: the groups, the group and position of each constraint, and per
-/// layer the group and column of each live constraint.
+/// layer the group and live position of each live constraint.
 pub(super) type Groups = (Vec<Kind>, Vec<(usize, usize)>, PerLayer<(usize, usize)>);
