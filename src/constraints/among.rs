@@ -150,6 +150,16 @@ impl Among {
             layer_in_scope: vec![],
         }
     }
+
+    /// The set $V$ of counted values.
+    pub fn values(&self) -> &FxHashSet<isize> {
+        &self.values
+    }
+
+    /// The bounds `(lb, ub)` on the number of variables that take a value of $V$.
+    pub fn bounds(&self) -> (usize, usize) {
+        (self.lb, self.ub)
+    }
 }
 
 impl Constraint for Among {

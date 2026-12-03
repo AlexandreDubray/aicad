@@ -165,6 +165,16 @@ impl AtLeast {
             layer_in_scope: vec![],
         }
     }
+
+    /// The set $V$ of counted values.
+    pub fn values(&self) -> &FxHashSet<isize> {
+        &self.values
+    }
+
+    /// The least number of variables that must take a value of $V$.
+    pub fn lower_bound(&self) -> usize {
+        self.lb
+    }
 }
 
 impl Constraint for AtLeast {

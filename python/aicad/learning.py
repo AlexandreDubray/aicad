@@ -407,8 +407,10 @@ RECIPES: Dict[str, Recipe] = {
     "consformer": Recipe("consformer", loss="classical"),
     "consformer-mdd": Recipe("consformer-mdd", loss="mdd"),
 }
-"""The named recipes. ``"consformer"`` trains with a hand-written penalty per constraint type;
-``"consformer-mdd"`` trains against the exact weighted model count of each constraint's MDD."""
+"""The named recipes. ``"consformer"`` trains with a hand-written penalty per constraint type
+(``not_equal``, ``all_different``, ``among``, ``at_least`` and ``gcc``; a model with another
+constraint is refused); ``"consformer-mdd"`` trains against the exact weighted model count of each
+constraint's MDD."""
 
 
 # --------------------------------------------------------------------------------------------

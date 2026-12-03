@@ -220,6 +220,11 @@ impl Gcc {
             layer_in_scope: vec![],
         }
     }
+
+    /// The bounds `(value, lo, hi)`, one per bounded value, in the order given to [`Gcc::new`].
+    pub fn bounds(&self) -> &[(isize, usize, usize)] {
+        &self.bounds
+    }
 }
 
 impl Constraint for Gcc {

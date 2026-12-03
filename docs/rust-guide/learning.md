@@ -45,7 +45,9 @@ multiplied by `gumbel_scale` (1 is the Gumbel-softmax relaxation of ConsFormer, 
 A destroy operator, if given, chooses the variables re-predicted in a training sample, as local search
 does; `train_consformer_mdd` then takes the loss of a sample over the constraints its kept values leave
 satisfiable.
-`train_consformer` uses a hand-written penalty per constraint type. Both run on the best device found (CUDA if there is a GPU,
+`train_consformer` uses a hand-written penalty per constraint type, that of ConsFormer: it knows
+`NotEquals`, `AllDifferent`, and the counting constraints `Among`, `AtLeast` and `Gcc` (the square of
+the distance from the expected count to the bounds), and refuses a problem with another constraint. Both run on the best device found (CUDA if there is a GPU,
 the CPU otherwise), and have an `_on` variant that takes the backend. They write the best network and
 its configuration to the checkpoint directory.
 

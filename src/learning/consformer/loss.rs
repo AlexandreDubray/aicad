@@ -4,6 +4,43 @@
 //! constraint that can be grouped together so that matrix operations are used on the tensors to
 //! compute the loss.
 //!
+//! # The penalties
+//!
+//! The network gives each variable $x_i$ a distribution $p_i$ over the values (a one-hot vector
+//! for the variables it does not re-predict). Each constraint has a penalty that is zero exactly
+//! when a one-hot assignment satisfies it:
+//!
+//! - `NotEquals`, and `AllDifferent` with fewer variables than values: the probability that two
+//!   variables of the scope share a value, $\sum_{i < j} p_i \cdot p_j$.
+//! - `AllDifferent` with as many variables as values (a permutation): every value must get a total
+//!   probability of one, $\frac{1}{|D|} \sum_v (1 - \sum_i p_i(v))^2$.
+//! - **Counting constraints**, `Among`, `AtLeast` and `Gcc`: a bound on how many variables of the
+//!   scope take a value of a set $V$. With $c = \sum_i \sum_{v \in V} p_i(v)$, the expected
+//!   number of variables in $V$ (the number itself on a one-hot assignment), a bound
+//!   $lb \le c \le ub$ is violated by
+//!
+//!   $$\mathrm{viol} = \max(0, lb - c) + \max(0, c - ub),$$
+//!
+//!   and its penalty is $\mathrm{viol}^2$. `Among` is one such bound; `AtLeast` has
+//!   $ub = |\text{scope}|$, which $c$ never exceeds; `Gcc` has one bound per bounded value $v$,
+//!   with $V = \{v\}$. This generalises the cardinality penalty of ConsFormer,
+//!   $|k - \sum_i p_i(j)|$ (squared, as all its penalties), which is $V = \{j\}$ and
+//!   $lb = ub = k$. On a one-hot assignment, viol is the violation degree of the bound in
+//!   constraint-based local search (Van Hentenryck and Michel, *Constraint-Based Local Search*,
+//!   2005).
+//!
+//! The derivative of a counting penalty pushes every variable of the scope the same way: with
+//! $P = \mathrm{viol}^2$ and a deficit ($c < lb$), $\partial P / \partial c = -2 (lb - c)$ and
+//! $\partial c / \partial p_i(v) = [v \in V]$, so $\partial P / \partial p_i(v) = -2 (lb - c)$
+//! for each value of $V$ and $0$ for the others; the softmax then turns this into the gradient of
+//! the logits. Because $c$ is an expectation, two variables with $p_i(v) = \frac12$ count as one
+//! variable in $V$, while a draw of the two may give none: as for ConsFormer's cardinality, the
+//! peaked (low temperature) distributions of training keep this gap small.
+//!
+//! A value of a counting constraint that the network cannot predict (outside `0..domain_size`)
+//! counts for nothing. The loss of a batch is the sum of the penalties of its constraints, divided
+//! by the number of instances.
+//!
 //! # References
 //!
 //! "Self-Supervised Transformers as Iterative Solution Improvers for Constraint Satisfaction" - Xu
@@ -11,10 +48,12 @@
 
 use std::collections::BTreeMap;
 
+use burn::tensor::activation::relu;
 use burn::tensor::backend::Backend;
 use burn::tensor::{Int, Tensor};
+use rustc_hash::FxHashSet;
 
-use crate::constraints::{AllDifferent, Constraint, NotEquals};
+use crate::constraints::{AllDifferent, Among, AtLeast, Constraint, Gcc, NotEquals};
 use crate::learning::Loss;
 use crate::neural::Batch;
 
@@ -73,13 +112,114 @@ impl Penalty {
     }
 }
 
+/// One bound $lb \le c \le ub$ of a counting constraint (see the module documentation): the
+/// values counted, as a 0/1 mask over the network's values, and the bounds.
+#[derive(Clone, Debug, PartialEq)]
+struct CountBound {
+    /// `mask[v]` is 1 if the value `v` is counted, 0 otherwise; one entry per network value.
+    mask: Vec<f32>,
+    /// The least count.
+    lb: f32,
+    /// The largest count.
+    ub: f32,
+}
+
+impl CountBound {
+    /// The bound $lb \le c \le ub$ on the number of variables taking a value of `values`, for a
+    /// network that predicts `domain_size` values.
+    fn new(values: &FxHashSet<isize>, lb: usize, ub: usize, domain_size: usize) -> Self {
+        let mut mask = vec![0.0; domain_size];
+        for &value in values {
+            if let Ok(index) = usize::try_from(value)
+                && index < domain_size
+            {
+                mask[index] = 1.0;
+            }
+        }
+        Self {
+            mask,
+            lb: lb as f32,
+            ub: ub as f32,
+        }
+    }
+
+    /// The bounds of `constraint`, a counting constraint, or `None` for another one.
+    fn of(constraint: &dyn Constraint, domain_size: usize) -> Option<Vec<Self>> {
+        let any = constraint.as_any();
+        let arity = constraint.scope().len();
+        if let Some(among) = any.downcast_ref::<Among>() {
+            let (lb, ub) = among.bounds();
+            Some(vec![Self::new(among.values(), lb, ub, domain_size)])
+        } else if let Some(at_least) = any.downcast_ref::<AtLeast>() {
+            let lb = at_least.lower_bound();
+            Some(vec![Self::new(at_least.values(), lb, arity, domain_size)])
+        } else {
+            any.downcast_ref::<Gcc>().map(|gcc| {
+                gcc.bounds()
+                    .iter()
+                    .map(|&(value, lo, hi)| {
+                        let values = std::iter::once(value).collect();
+                        Self::new(&values, lo, hi, domain_size)
+                    })
+                    .collect()
+            })
+        }
+    }
+}
+
+/// The counting bounds of a batch whose scopes have the same size, gathered so that they are
+/// scored by one tensor operation.
+#[derive(Default)]
+struct CountGroup {
+    /// The variables of each bound's scope, as indices into the flattened probabilities.
+    indices: Vec<i64>,
+    /// The masks of the bounds, one after the other.
+    masks: Vec<f32>,
+    /// The least count of each bound.
+    lbs: Vec<f32>,
+    /// The largest count of each bound.
+    ubs: Vec<f32>,
+}
+
+impl CountGroup {
+    /// Adds `bound`, over the variables `scope`.
+    fn push(&mut self, scope: &[i64], bound: CountBound) {
+        self.indices.extend_from_slice(scope);
+        self.masks.extend(bound.mask);
+        self.lbs.push(bound.lb);
+        self.ubs.push(bound.ub);
+    }
+
+    /// The sum of the penalties of the bounds, with `flat_probs` the probabilities of the
+    /// variables of the batch, of shape `(variables, domain_size)`.
+    fn penalty<B: Backend>(self, flat_probs: Tensor<B, 2>, scope_len: usize) -> Tensor<B, 1> {
+        let [_, domain_size] = flat_probs.dims();
+        let device = flat_probs.device();
+        let bounds = self.lbs.len();
+        let idx = Tensor::<B, 1, Int>::from_data(self.indices.as_slice(), &device);
+        let probs: Tensor<B, 3> =
+            flat_probs
+                .select(0, idx)
+                .reshape([bounds, scope_len, domain_size]);
+        let masks: Tensor<B, 3> = Tensor::<B, 1>::from_data(self.masks.as_slice(), &device)
+            .reshape([bounds, 1, domain_size]);
+        // c: the expected number of variables of each scope that take a counted value.
+        let counts: Tensor<B, 1> = (probs * masks).sum_dim(2).sum_dim(1).reshape([bounds]);
+        let lbs = Tensor::<B, 1>::from_data(self.lbs.as_slice(), &device);
+        let ubs = Tensor::<B, 1>::from_data(self.ubs.as_slice(), &device);
+        let violation = relu(lbs - counts.clone()) + relu(counts - ubs);
+        (violation.clone() * violation).sum().reshape([1])
+    }
+}
+
 /// The original ConsFormer loss: the penalties of the constraints, see the module documentation.
 pub struct ConsFormerLoss;
 
 impl<B: Backend> Loss<B, ConsFormerBatch<B>> for ConsFormerLoss {
     /// # Panics
     ///
-    /// If a problem has a constraint other than `NotEquals` or `AllDifferent`.
+    /// If a problem has a constraint other than `NotEquals`, `AllDifferent`, `Among`, `AtLeast`
+    /// and `Gcc`.
     fn loss(&self, logits: Tensor<B, 3>, batch: &ConsFormerBatch<B>) -> Tensor<B, 1> {
         let probs = gumbel_softmax(logits, 1.0);
         let probs = blend_with_current(probs, batch.assignments.clone(), batch.var_masks.clone());
@@ -96,28 +236,35 @@ impl<B: Backend> Loss<B, ConsFormerBatch<B>> for ConsFormerLoss {
         // each group is one tensor op instead of one op-chain per constraint. A `BTreeMap` fixes
         // the order the groups are summed in, so that the loss does not depend on a hash seed.
         let mut groups: BTreeMap<(Penalty, usize), Vec<i64>> = BTreeMap::new();
+        let mut count_groups: BTreeMap<usize, CountGroup> = BTreeMap::new();
         for (i, problem) in problems.iter().enumerate() {
             let sample_offset = (i * number_vars) as i64;
             for constraint in problem.iter_constraints() {
                 let c = &*problem[constraint];
-                let Some(penalty) = Penalty::of(c, domain_size) else {
-                    panic!(
-                        "ConsFormer's loss has no penalty for constraint type `{}`: it supports \
-                         `NotEquals` and `AllDifferent` (see `Penalty` in \
-                         src/learning/consformer/loss.rs)",
-                        c.name()
-                    );
-                };
                 let scope: Vec<i64> = c
                     .scope()
                     .iter()
                     .copied()
                     .map(|v| sample_offset + v.0 as i64)
                     .collect();
-                groups
-                    .entry((penalty, scope.len()))
-                    .or_default()
-                    .extend(scope);
+                if let Some(penalty) = Penalty::of(c, domain_size) {
+                    groups
+                        .entry((penalty, scope.len()))
+                        .or_default()
+                        .extend(scope);
+                } else if let Some(bounds) = CountBound::of(c, domain_size) {
+                    let group = count_groups.entry(scope.len()).or_default();
+                    for bound in bounds {
+                        group.push(&scope, bound);
+                    }
+                } else {
+                    panic!(
+                        "ConsFormer's loss has no penalty for constraint type `{}`: it supports \
+                         `NotEquals`, `AllDifferent`, `Among`, `AtLeast` and `Gcc` (see \
+                         `Penalty` and `CountBound` in src/learning/consformer/loss.rs)",
+                        c.name()
+                    );
+                }
             }
         }
 
@@ -131,6 +278,9 @@ impl<B: Backend> Loss<B, ConsFormerBatch<B>> for ConsFormerLoss {
                     .select(0, idx)
                     .reshape([instances, scope_len, domain_size]);
             total = total + penalty.batched(scopes);
+        }
+        for (scope_len, group) in count_groups {
+            total = total + group.penalty(flat_probs.clone(), scope_len);
         }
 
         total.div_scalar(batch_size as f32)
@@ -147,7 +297,7 @@ mod tests {
     use burn::data::dataset::Dataset;
     use burn::tensor::Distribution;
 
-    use crate::constraints::{all_different, not_equals, sum};
+    use crate::constraints::{all_different, among, at_least, gcc, not_equals, sum};
     use crate::modelling::Problem;
 
     use super::*;
@@ -191,6 +341,140 @@ mod tests {
         // Coverage (3, 0, 0): squared errors 4 + 1 + 1, averaged over the 3 values.
         let repeated = instance(&[&[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0]]);
         assert!((scalar(Penalty::Permutation.batched(repeated)) - 2.0).abs() < 1e-6);
+    }
+
+    /// The penalty of one counting bound over the variables of `instance`.
+    fn count_penalty(instance: Tensor<Plain, 3>, values: &[isize], lb: usize, ub: usize) -> f32 {
+        let [_, scope_len, domain_size] = instance.dims();
+        let values: FxHashSet<isize> = values.iter().copied().collect();
+        let mut group = CountGroup::default();
+        group.push(
+            &(0..scope_len as i64).collect::<Vec<_>>(),
+            CountBound::new(&values, lb, ub, domain_size),
+        );
+        scalar(group.penalty(instance.reshape([scope_len, domain_size]), scope_len))
+    }
+
+    #[test]
+    fn a_count_penalty_is_the_square_of_the_distance_to_the_bounds() {
+        // Values 1 and 2 are counted, between 2 and 2 times.
+        let one_in = instance(&[&[0.0, 1.0, 0.0], &[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0]]);
+        let two_in = instance(&[&[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0], &[1.0, 0.0, 0.0]]);
+        let three_in = instance(&[&[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0], &[0.0, 1.0, 0.0]]);
+        assert!((count_penalty(one_in.clone(), &[1, 2], 2, 2) - 1.0).abs() < 1e-6);
+        assert!(count_penalty(two_in, &[1, 2], 2, 2).abs() < 1e-6);
+        assert!((count_penalty(three_in, &[1, 2], 2, 2) - 1.0).abs() < 1e-6);
+        // Two missing below the lower bound: 2^2.
+        assert!((count_penalty(one_in, &[1, 2], 3, 3) - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_count_penalty_reads_the_expected_count() {
+        // Two variables with half their probability on value 1: one variable in expectation.
+        let halves = instance(&[&[0.5, 0.5], &[0.5, 0.5]]);
+        assert!(count_penalty(halves.clone(), &[1], 1, 2).abs() < 1e-6);
+        // With a lower bound of 2, the expected count 1 is short by 1.
+        assert!((count_penalty(halves, &[1], 2, 2) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_value_the_network_cannot_predict_counts_for_nothing() {
+        let ones = instance(&[&[0.0, 1.0], &[0.0, 1.0]]);
+        // Value 5 has no output: only value 1 counts, twice.
+        assert!(count_penalty(ones.clone(), &[1, 5, -3], 2, 2).abs() < 1e-6);
+        assert!((count_penalty(ones, &[5], 1, 2) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_counting_constraints_give_their_bounds() {
+        let mut problem = Problem::default();
+        let vars = problem.add_variables(4, vec![0, 1, 2]);
+        among(&mut problem, vars.clone(), vec![1, 2], 1, 3);
+        at_least(&mut problem, vars.clone(), vec![2], 2);
+        gcc(&mut problem, vars.clone(), vec![(0, 1, 2), (2, 0, 1)]);
+        let bounds: Vec<Vec<CountBound>> = problem
+            .iter_constraints()
+            .map(|c| CountBound::of(&*problem[c], 3).expect("a counting constraint"))
+            .collect();
+        let bound = |mask: [f32; 3], lb: f32, ub: f32| CountBound {
+            mask: mask.to_vec(),
+            lb,
+            ub,
+        };
+        assert_eq!(bounds[0], vec![bound([0.0, 1.0, 1.0], 1.0, 3.0)]);
+        // AtLeast: the upper bound is the scope, which the count never exceeds.
+        assert_eq!(bounds[1], vec![bound([0.0, 0.0, 1.0], 2.0, 4.0)]);
+        // Gcc: one bound per bounded value.
+        assert_eq!(
+            bounds[2],
+            vec![
+                bound([1.0, 0.0, 0.0], 1.0, 2.0),
+                bound([0.0, 0.0, 1.0], 0.0, 1.0)
+            ]
+        );
+        assert_eq!(
+            Penalty::of(&*problem[problem.iter_constraints().next().unwrap()], 3),
+            None
+        );
+    }
+
+    /// A small rostering problem: 3 nurses on 2 days, values 0 (off) and 1, 2 (shifts). Each
+    /// nurse works exactly one day (Among), each day has at least one nurse on shift 1 (AtLeast),
+    /// and each nurse takes shift 2 at most once (Gcc).
+    fn rostering_problem() -> Arc<Problem> {
+        let mut problem = Problem::default();
+        let vars = problem.add_variables(6, vec![0, 1, 2]);
+        for nurse in 0..3 {
+            let days = vec![vars[2 * nurse], vars[2 * nurse + 1]];
+            among(&mut problem, days.clone(), vec![1, 2], 1, 1);
+            gcc(&mut problem, days, vec![(2, 0, 1)]);
+        }
+        for day in 0..2 {
+            let nurses = (0..3).map(|nurse| vars[2 * nurse + day]).collect();
+            at_least(&mut problem, nurses, vec![1], 1);
+        }
+        Arc::new(problem)
+    }
+
+    #[test]
+    fn the_loss_of_a_satisfied_counting_problem_is_zero() {
+        let device = NdArrayDevice::default();
+        let batch = batch_of::<Plain>(vec![rostering_problem()], &device);
+        // Nurse 0 works day 0 on shift 1, nurse 1 day 1 on shift 1, nurse 2 day 0 on shift 2:
+        // very large logits make the probabilities one-hot through the Gumbel noise.
+        let assignment = [1, 0, 0, 1, 2, 0];
+        let mut flat = vec![-1.0e4f32; 6 * 3];
+        for (variable, &value) in assignment.iter().enumerate() {
+            flat[variable * 3 + value] = 1.0e4;
+        }
+        let logits = Tensor::<Plain, 1>::from_data(flat.as_slice(), &device).reshape([1, 6, 3]);
+        assert!(scalar(ConsFormerLoss.loss(logits, &batch)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_coverage_deficit_raises_the_logits_of_the_shift() {
+        // Every variable leans to value 0 (off): the AtLeast constraints miss their nurse, and the
+        // Among ones their working day. The gradient of the loss lowers the logits of 0 and
+        // raises those of the shifts: gradient descent moves towards the counted values.
+        let device = NdArrayDevice::default();
+        let batch = batch_of::<Ad>(vec![rostering_problem()], &device);
+        let mut flat = vec![0.0f32; 6 * 3];
+        for variable in 0..6 {
+            flat[variable * 3] = 3.0;
+        }
+        let logits: Tensor<Ad, 3> = Tensor::<Ad, 1>::from_data(flat.as_slice(), &device)
+            .reshape([1, 6, 3])
+            .require_grad();
+        let loss = ConsFormerLoss.loss(logits.clone(), &batch);
+        let grads = loss.backward();
+        let grad: Vec<f32> = logits.grad(&grads).unwrap().into_data().to_vec().unwrap();
+        for variable in 0..6 {
+            assert!(grad[variable * 3] > 0.0, "variable {variable}: {grad:?}");
+            assert!(
+                grad[variable * 3 + 1] < 0.0,
+                "variable {variable}: {grad:?}"
+            );
+        }
     }
 
     #[test]

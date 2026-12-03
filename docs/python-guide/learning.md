@@ -77,6 +77,12 @@ recipe are changed by name.
 print(sorted(learning.RECIPES))
 ```
 
+`consformer` is the loss of ConsFormer: a penalty per constraint that is zero exactly when the
+predictions satisfy it. It knows `not_equal`, `all_different`, and the counting constraints
+`among`, `at_least` and `gcc`, whose penalty is the square of the distance from the *expected*
+number of variables taking a counted value to the bounds (a generalisation of ConsFormer's
+cardinality penalty). A model with another constraint cannot be trained with it.
+
 `consformer-mdd` scores the network with the exact probability that its predictions satisfy each
 constraint, computed on the diagram of the constraint. Before the count, the diagrams are labelled
 by `bp_rounds` rounds of belief propagation (0 by default: the predictions are scored as they are),

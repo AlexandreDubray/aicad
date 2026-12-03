@@ -334,6 +334,36 @@ def test_the_relaxed_mdd_search_settles_what_its_diagrams_prove(tmp_path):
 
 
 @needs_learning
+def rostering(seed):
+    """3 nurses on 2 days, 0 off and 1, 2 the shifts: each nurse works one day (among), takes
+    shift 2 at most once (gcc), and each day has a nurse on shift 1 (at_least)."""
+    m = ac.Model()
+    x = m.int_vars((3, 2), domain=range(3))
+    for nurse in x:
+        m.add(ac.among(nurse, [1, 2], 1, 1))
+        m.add(ac.gcc(nurse, [(2, 0, 1)]))
+    for day in range(2):
+        m.add(ac.at_least([x[nurse][day] for nurse in range(3)], [1], 1 + seed % 2))
+    return m
+
+
+@needs_learning
+def test_the_consformer_loss_trains_on_counting_constraints(tmp_path):
+    ckpt = learning.fit(
+        [rostering(i) for i in range(6)],
+        "consformer",
+        checkpoint_dir=tmp_path / "counting",
+        seed=0,
+        epochs=2,
+        validation_interval=1,
+        batch_size=2,
+        embedding_size=8,
+        hidden_size=8,
+        expand_size=8,
+    )
+    assert ckpt.domain_size == 3
+
+
 def test_fit_takes_a_plain_list_and_a_domain_size(tmp_path):
     ckpt = learning.fit(
         problems(6),
