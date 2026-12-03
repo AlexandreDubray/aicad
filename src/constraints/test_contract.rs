@@ -1667,6 +1667,7 @@ fn constraints_that_share_a_summary_compute_the_same_property() {
                             pa == pb,
                             "{order:?}, layer {layer}, {t:?}: {pa:?} != {pb:?}"
                         );
+                        assert_eq!(pa.order_key(a), pb.order_key(b), "{order:?}, layer {layer}");
                         let u = &paths[(k * 7 + 3) % paths.len()];
                         let (ma, mb) = (
                             merged(a, &pa, &property(a, u)),

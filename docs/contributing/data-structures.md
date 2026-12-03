@@ -341,9 +341,11 @@ Some state lives on the `Compiler`, outside the groups:
 - `locate[c] = (group, member)` finds a constraint.
 - `full_pass[l]` lists, in constraint order, the constraints that the full bottom-up pass visits
   at layer `l`.
-- `order_keys[l]` lists, in constraint order, the group of each live constraint and its position
-  in the group's `live_members[l]`. These are the keys of `MergeHeuristic::StateSimilarity`, one
-  top-down and one bottom-up per constraint, shared columns included.
+- `order_keys[l]` lists the properties whose keys `MergeHeuristic::StateSimilarity` sorts on: in
+  constraint order, the top-down then the bottom-up property of each live constraint (its group,
+  its position in the group's `live_members[l]` and the direction), a shared column only at its
+  first constraint. Leaving out the repetitions does not change the ranking, since a repeated
+  entry never decides a lexicographic comparison.
 
 Both lists keep the constraint order, so grouping by kind does not change the results that depend
 on that order (see "Property layout" in the compiler's module documentation).
@@ -379,8 +381,8 @@ colouring, about ten times fewer columns.
   shared column away from its variable, even where the representative has its other variable.
 - Every member reads it: its `Filter` points to the columns it reads, `single_state` and the order
   keys go member by member through `live_members`.
-- The order keys repeat a shared column once per member, so `StateSimilarity` sees the keys it
-  would see without sharing, and the diagram is the same. `Compiler::new_without_sharing` (tests
+- The order keys give a shared column once, at its first member. `StateSimilarity` ranks the nodes
+  as it would without sharing, so the diagram is the same. `Compiler::new_without_sharing` (tests
   only) builds the compiler without sharing, and the tests compare the two.
 
 How a binary constraint opts in is in the "Binary constraints" section of the `constraints` module

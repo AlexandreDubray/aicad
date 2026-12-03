@@ -184,6 +184,10 @@ impl MergeHeuristic {
 ///   lexicographic comparison is decided by the first column where the two keys differ, and a
 ///   constant column is never that column: every comparison gives the same result without it.
 ///   On wide layers most columns are constant (the constraints that every node agrees on).
+///
+/// The compiler makes a third one before (`Compiler::push_order_keys`): a property shared by
+/// several constraints gives its keys once, at its first constraint. A repetition of an earlier
+/// entry is never where two keys first differ, so it never decides a comparison either.
 struct StateKeys {
     /// The keys, one after the other, without the constant columns.
     keys: Vec<u64>,

@@ -113,10 +113,13 @@
 //!   would fold the edge, but its property is no longer stored below that layer, while the shared
 //!   one still is for the others. Each constraint filters with the columns it reads (its `Filter`
 //!   holds them), tells a single state, and gives its order keys from them (`live_members`).
-//! - **The keys of the merge heuristic are those without sharing**: one top-down and one
-//!   bottom-up key per live constraint, read from the shared column. So the merges, and the
-//!   diagram, are those of properties of their own; the tests compile the same problems both
-//!   ways (`Compiler::new_without_sharing`) and compare the diagrams.
+//! - **The merge heuristic ranks the nodes as without sharing**, with shorter keys. Its keys go
+//!   constraint by constraint, top-down then bottom-up; a shared column gives its keys once, at
+//!   its first constraint. Every constraint reading it would give the same keys (law 8), and a
+//!   lexicographic comparison is decided at the first position where two nodes differ, which is
+//!   never the repetition of an earlier entry: the ranking, the merges and the diagram are those
+//!   of properties of their own. The tests compile the same problems both ways
+//!   (`Compiler::new_without_sharing`) and compare the diagrams.
 //! - **The full bottom-up pass folds a shared column once**, at the turn of the first constraint
 //!   that reads it. The constraints after it filter with a property folded over children that the
 //!   filters in between may have removed since: it can only be looser, so the filtering is sound,
@@ -360,9 +363,9 @@ pub struct Compiler {
     /// at the layer (whose bottom-up property is folded) and those whose scope contains it (which
     /// filter its edges).
     full_pass: Vec<Vec<ConstraintIndex>>,
-    /// Per layer, the group of each constraint live there and its position among the live members
-    /// of the group, in the order of the constraints: the order of the keys of the merge heuristic.
-    order_keys: Vec<Vec<(usize, usize)>>,
+    /// Per layer, the properties whose keys the merge heuristic sorts on, in the order of the
+    /// constraints (see `order_keys` in `kinds.rs`).
+    order_keys: Vec<Vec<OrderKey>>,
     /// Per layer and per node position, the hash of the node's live properties in every group
     /// (both directions), or `UNKNOWN_HASH` if the properties changed since it was computed. Kept
     /// in step with `mdd.nodes`: see "Row hashes" in the module documentation.

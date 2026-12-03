@@ -115,7 +115,7 @@ pub(super) struct Group<C: Propagator> {
 /// The direction of a fold: from the parents (top-down properties) or from the children
 /// (bottom-up properties). The helpers below take it as an argument so that one body serves both;
 /// every call passes a constant, and once inlined the other branch is gone.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Direction {
     /// Folding the parent edges into top-down properties.
     Down,
@@ -1045,16 +1045,15 @@ impl<C: Propagator> Group<C> {
         self.scratch[..width] == self.split_scratch[..width]
     }
 
-    /// Appends to `out` the coordinates that place the properties of the `live`-th stored member
-    /// of `layer` (in `live_members`) at the node at `position` in its state space: the keys of
-    /// the top-down property, then of the bottom-up one. A shared property is placed once per
-    /// member that reads it, so the keys are those the members would have with properties of
-    /// their own.
-    pub(super) fn push_order_keys(
+    /// Appends to `out` the coordinates that place the `properties` of the `live`-th stored member
+    /// of `layer` (in `live_members`), at the node at `position`, in their state space: the keys of
+    /// the top-down property, then of the bottom-up one.
+    pub(super) fn push_order_key(
         &self,
         layer: usize,
         position: usize,
         live: usize,
+        properties: KeyedProperties,
         out: &mut Vec<f64>,
     ) {
         let LiveMember {
@@ -1063,10 +1062,14 @@ impl<C: Propagator> Group<C> {
             bottom_up,
         } = self.live_members[layer][live];
         let propagator = &self.propagators[member as usize];
-        let down = position * self.width_down(layer) + top_down as usize;
-        let up = position * self.width_up(layer) + bottom_up as usize;
-        propagator.push_order_key(&self.top_down[layer][down], out);
-        propagator.push_order_key(&self.bottom_up[layer][up], out);
+        if properties != KeyedProperties::BottomUp {
+            let index = position * self.width_down(layer) + top_down as usize;
+            propagator.push_order_key(&self.top_down[layer][index], out);
+        }
+        if properties != KeyedProperties::TopDown {
+            let index = position * self.width_up(layer) + bottom_up as usize;
+            propagator.push_order_key(&self.bottom_up[layer][index], out);
+        }
     }
 
     /// Moves, in both directions of `layer`, the row of every node at `index` to `remap[index]`,

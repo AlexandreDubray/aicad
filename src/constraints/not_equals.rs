@@ -117,7 +117,7 @@ const NO_BIT: u32 = u32::MAX;
 /// A value of `x` or `y` as [`NotEquals`] reads it: its bit in the numbering of the variable that
 /// comes first in the order, and in the numbering of the one that comes second (none where
 /// the value is not in that variable's domain). See "Bit numbering and shared properties" in the
-/// [module documentation](crate::constraints::not_equals).
+/// [module documentation](mod@crate::constraints::not_equals).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotEqualsSymbol {
     /// The bit of the value in the numbering of the first variable.

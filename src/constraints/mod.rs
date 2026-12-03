@@ -114,7 +114,7 @@
 //! 8. **A shared summary is the same property.** Two constraints of a kind that return the same
 //!    [`shared_summary`](Propagator::shared_summary) for a direction compute equal properties in
 //!    that direction, for every path and every merge of paths, at every layer where both store
-//!    them (see [Binary constraints](#binary-constraints)).
+//!    them, and give them equal order keys (see [Binary constraints](#binary-constraints)).
 //!
 //! A merged node can remove an edge that one of the nodes it replaces keeps, when that node holds
 //! no solution at all: soundness is about solutions, not about every path. The tests also check
@@ -185,8 +185,9 @@
 //! The compiler folds a shared property with one of its constraints, at the layer of its variable
 //! only, and absorbs everywhere else; it also starts, resets and merges it with that one. So
 //! everything the constraints do to a property in that direction must be the same: the identity,
-//! the empty properties, `merge` and `absorb`. Each constraint still filters, tells a single state
-//! and gives its order keys from the shared property itself. Constraints on more than two
+//! the empty properties, `merge` and `absorb`, and the order keys of a property. Each constraint
+//! still filters and tells a single state from the shared property itself; the order keys are
+//! given once, since a repetition never changes the ranking of the merge heuristic. Constraints on more than two
 //! variables keep `None`: their properties depend on several variables, and two constraints
 //! rarely summarise the same ones.
 //!

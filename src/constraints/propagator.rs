@@ -226,10 +226,11 @@ pub trait Propagator: Constraint + sealed::Sealed {
     /// property in that direction at every layer where both store it, on any diagram. For that,
     /// the variable of `s` must be the only one whose edges they fold in that direction while the
     /// property is stored, with the same symbols for its values, and they absorb everything else
-    /// the same way. The compiler then folds the shared property with one of them, at the layer
-    /// of the variable only, and absorbs at the other layers; it merges it, resets it and starts
-    /// it with that same constraint, and every constraint reads it to filter, to tell a single
-    /// state and to rank nodes.
+    /// the same way; and they must give equal properties equal order keys. The compiler then folds
+    /// the shared property with one of them, at the layer of the variable only, and absorbs at the
+    /// other layers; it merges it, resets it and starts it with that same constraint, and every
+    /// constraint reads it to filter and to tell a single state. Its order keys are given once, by
+    /// the first constraint that reads it.
     fn shared_summary(&self, direction: Direction) -> Option<SharedSummary> {
         let _ = direction;
         None

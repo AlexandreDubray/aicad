@@ -174,15 +174,17 @@ impl Compiler {
     }
 
     /// Appends to `out` the coordinates that place the properties of `node` in the state space
-    /// of each compiled constraint: the keys of its top-down properties, then of its bottom-up
-    /// ones, constraint by constraint. Used by `MergeHeuristic::StateSimilarity`.
+    /// of each compiled constraint: constraint by constraint, the keys of its top-down property,
+    /// then of its bottom-up one, a shared property only the first time (see `order_keys` in
+    /// `kinds.rs`). Used by `MergeHeuristic::StateSimilarity`.
     pub(crate) fn push_order_keys(&self, node: NodeIndex, out: &mut Vec<f64>) {
         // In the order of the constraints, which is the order the merge heuristic sorts on.
-        for &(group_index, column) in &self.order_keys[node.layer()] {
-            group!(&self.groups[group_index], |group| group.push_order_keys(
+        for key in &self.order_keys[node.layer()] {
+            group!(&self.groups[key.group], |group| group.push_order_key(
                 node.layer(),
                 node.position(),
-                column,
+                key.live,
+                key.properties,
                 out
             ));
         }

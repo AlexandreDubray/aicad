@@ -1,7 +1,9 @@
 //! The single list of the kinds of constraint the compiler knows, and what is generated from it:
 //! the `Kind` enum, the `group!` macro, and the sorting of constraints into groups.
 
+use super::group::Direction::{self, Down, Up};
 use super::*;
+use rustc_hash::FxHashSet;
 
 /// The kinds of constraint the compiler knows, as the names of their types. This is the only
 /// list of them in the compiler: [`Kind`], the `group!` macro, [`kind_number`] and
@@ -125,8 +127,7 @@ for_each_kind!(define_group_macro, $);
 /// order of `constraints`. `spans` gives the first and last layer of each constraint's scope, and
 /// `layer_values` the values of the variable of each layer, by value index. Returns the groups
 /// with, for each constraint, its group and its position in the group, and for each layer, the
-/// group of each constraint live there and its position among the live members of the group, in
-/// the order of the constraints. `layer_of` gives the layer of each variable, and `share` whether
+/// properties the merge heuristic sorts on (see `order_keys`). `layer_of` gives the layer of each variable, and `share` whether
 /// members may share their properties (see "Shared properties" in the module documentation).
 ///
 /// # Panics
@@ -166,23 +167,6 @@ pub(super) fn build_groups(
         locate.push((group, sizes[group]));
         sizes[group] += 1;
     }
-    // Per layer, the group of the live constraints and their position among the live members of
-    // their group (`Group::live_members`), in the order of the constraints: a constraint's
-    // position is the number of live members of its group before it.
-    let live = |layer: usize, index: usize| is_live(spans[index], layer);
-    let order_keys = (0..=number_layers)
-        .map(|layer| {
-            let mut columns = vec![0; sizes.len()];
-            let mut keys = vec![];
-            for (index, &(group, _)) in locate.iter().enumerate() {
-                if live(layer, index) {
-                    keys.push((group, columns[group]));
-                    columns[group] += 1;
-                }
-            }
-            keys
-        })
-        .collect();
     let mut members: Vec<Vec<Box<dyn Constraint>>> = (0..sizes.len()).map(|_| vec![]).collect();
     let mut member_spans: Vec<Vec<Span>> = vec![vec![]; sizes.len()];
     for (index, constraint) in constraints.into_iter().enumerate() {
@@ -190,7 +174,7 @@ pub(super) fn build_groups(
         members[group].push(constraint);
         member_spans[group].push(spans[index]);
     }
-    let groups = members
+    let groups: Vec<Kind> = members
         .iter()
         .enumerate()
         .map(|(group, constraints)| {
@@ -205,9 +189,82 @@ pub(super) fn build_groups(
             )
         })
         .collect();
+    let order_keys = order_keys(&groups, &locate, spans, number_layers);
     (groups, locate, order_keys)
 }
 
+/// Per layer, the properties whose keys `MergeHeuristic::StateSimilarity` sorts on, in the order
+/// of the constraints, top-down before bottom-up: for each constraint live at the layer, its group,
+/// its position among the live members of the group (`Group::live_members`), and the direction.
+/// A property shared by several constraints is listed once, at the first of them.
+///
+/// The ranking is the same as with one top-down and one bottom-up key per constraint: a shared
+/// property gives the same keys to every constraint that reads it (law 8 of
+/// [`constraints`](crate::constraints)), and a lexicographic comparison is decided at the first
+/// position where two nodes differ, which is never a repetition of an earlier entry. On a graph
+/// colouring this shortens the keys about tenfold.
+fn order_keys(
+    groups: &[Kind],
+    locate: &[(usize, usize)],
+    spans: &[Span],
+    number_layers: usize,
+) -> PerLayer<OrderKey> {
+    (0..=number_layers)
+        .map(|layer| {
+            // A constraint's position is the number of live members of its group before it.
+            let mut positions = vec![0; groups.len()];
+            let mut seen = FxHashSet::<(usize, Direction, u32)>::default();
+            let mut keys = vec![];
+            for (index, &(group, _)) in locate.iter().enumerate() {
+                if !is_live(spans[index], layer) {
+                    continue;
+                }
+                let live = positions[group];
+                positions[group] += 1;
+                let member = group!(&groups[group], |g| g.live_members[layer][live]);
+                let top_down = seen.insert((group, Down, member.top_down));
+                let bottom_up = seen.insert((group, Up, member.bottom_up));
+                let properties = match (top_down, bottom_up) {
+                    (true, true) => KeyedProperties::Both,
+                    (true, false) => KeyedProperties::TopDown,
+                    (false, true) => KeyedProperties::BottomUp,
+                    (false, false) => continue,
+                };
+                keys.push(OrderKey {
+                    group,
+                    live,
+                    properties,
+                });
+            }
+            keys
+        })
+        .collect()
+}
+
+/// Properties that `MergeHeuristic::StateSimilarity` sorts on: the top-down or bottom-up property,
+/// or both, of the `live`-th member of `live_members` at the layer, in the group `group`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OrderKey {
+    /// The group.
+    pub(super) group: usize,
+    /// The position of the member in the group's `live_members` at the layer.
+    pub(super) live: usize,
+    /// Which of its properties.
+    pub(super) properties: KeyedProperties,
+}
+
+/// Which properties of a constraint give keys to the merge heuristic: both, unless one of them is
+/// a shared column that an earlier constraint already gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyedProperties {
+    /// The top-down property, then the bottom-up one.
+    Both,
+    /// The top-down property only.
+    TopDown,
+    /// The bottom-up property only.
+    BottomUp,
+}
+
 /// What `build_groups` returns: the groups, the group and position of each constraint, and per
-/// layer the group and live position of each live constraint.
-pub(super) type Groups = (Vec<Kind>, Vec<(usize, usize)>, PerLayer<(usize, usize)>);
+/// layer the properties the merge heuristic sorts on (see `order_keys`).
+pub(super) type Groups = (Vec<Kind>, Vec<(usize, usize)>, PerLayer<OrderKey>);
