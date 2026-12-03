@@ -31,10 +31,21 @@ use burn::tensor::{Bool, Int, Tensor};
 
 use crate::modelling::Problem;
 
-/// Whether a CUDA device can be used. The Cuda backend is built in, but a machine without a GPU
-/// would panic when touching it, so a tensor is created and read: lazy initialisation would
-/// otherwise hide the failure until later. The panic is caught, and its message silenced.
+/// Whether a CUDA device can be used. The Cuda backend is built in (on every platform but macOS,
+/// where this is always `false`), but a machine without a GPU would panic when touching it, so a
+/// tensor is created and read: lazy initialisation would otherwise hide the failure until later.
+/// The panic is caught, and its message silenced.
 pub fn cuda_available() -> bool {
+    #[cfg(target_os = "macos")]
+    return false;
+
+    #[cfg(not(target_os = "macos"))]
+    cuda_device_works()
+}
+
+/// Creates and reads a tensor on the default CUDA device; see [`cuda_available`].
+#[cfg(not(target_os = "macos"))]
+fn cuda_device_works() -> bool {
     use burn::backend::cuda::{Cuda, CudaDevice};
 
     let prev_hook = std::panic::take_hook();
@@ -54,18 +65,20 @@ pub fn cuda_available() -> bool {
 ///
 /// Use [`crate::set_seed`] to seed the whole crate at once.
 pub fn seed_backends(seed: u64) {
-    use burn::backend::cuda::{Cuda, CudaDevice};
     use burn::backend::ndarray::{NdArray, NdArrayDevice};
 
     NdArray::<f32>::seed(&NdArrayDevice::default(), seed);
+    #[cfg(not(target_os = "macos"))]
     if cuda_available() {
+        use burn::backend::cuda::{Cuda, CudaDevice};
         Cuda::<f32>::seed(&CudaDevice::default(), seed);
     }
 }
 
 /// Calls `$call::<Backend>(device, args...)` with the backend of the best device found, chosen at
-/// run time: `Cuda` if [`cuda_available`], `NdArray` otherwise. The `training` arm wraps it in
-/// `Autodiff`, as training needs; the `inference` arm does not.
+/// run time: `Cuda` if [`cuda_available`], `NdArray` otherwise (always on macOS). The `training`
+/// arm wraps it in `Autodiff`, as training needs; the `inference` arm does not.
+#[cfg(not(target_os = "macos"))]
 macro_rules! dispatch_backend {
     (training, $call:ident, $($args:expr),* $(,)?) => {
         if $crate::neural::cuda_available() {
@@ -83,6 +96,18 @@ macro_rules! dispatch_backend {
             $call::<burn::backend::ndarray::NdArray>(
                 burn::backend::ndarray::NdArrayDevice::default(), $($args),*)
         }
+    };
+}
+/// See the other definition: without CUDA, always the `NdArray` backend.
+#[cfg(target_os = "macos")]
+macro_rules! dispatch_backend {
+    (training, $call:ident, $($args:expr),* $(,)?) => {
+        $call::<burn::backend::Autodiff<burn::backend::ndarray::NdArray>>(
+            burn::backend::ndarray::NdArrayDevice::default(), $($args),*)
+    };
+    (inference, $call:ident, $($args:expr),* $(,)?) => {
+        $call::<burn::backend::ndarray::NdArray>(
+            burn::backend::ndarray::NdArrayDevice::default(), $($args),*)
     };
 }
 pub(crate) use dispatch_backend;
@@ -111,27 +136,27 @@ pub trait TrainingJob {
 /// otherwise. A network defined outside the crate is used through this, as the crate's own entry
 /// points do, without choosing a backend by hand.
 pub fn run_inference<J: InferenceJob>(job: J) -> J::Output {
-    use burn::backend::cuda::{Cuda, CudaDevice};
     use burn::backend::ndarray::{NdArray, NdArrayDevice};
 
+    #[cfg(not(target_os = "macos"))]
     if cuda_available() {
-        job.run::<Cuda>(CudaDevice::default())
-    } else {
-        job.run::<NdArray>(NdArrayDevice::default())
+        use burn::backend::cuda::{Cuda, CudaDevice};
+        return job.run::<Cuda>(CudaDevice::default());
     }
+    job.run::<NdArray>(NdArrayDevice::default())
 }
 
 /// Like [`run_inference`], for work that trains: the backend is wrapped in `Autodiff`.
 pub fn run_training<J: TrainingJob>(job: J) -> J::Output {
     use burn::backend::Autodiff;
-    use burn::backend::cuda::{Cuda, CudaDevice};
     use burn::backend::ndarray::{NdArray, NdArrayDevice};
 
+    #[cfg(not(target_os = "macos"))]
     if cuda_available() {
-        job.run::<Autodiff<Cuda>>(CudaDevice::default())
-    } else {
-        job.run::<Autodiff<NdArray>>(NdArrayDevice::default())
+        use burn::backend::cuda::{Cuda, CudaDevice};
+        return job.run::<Autodiff<Cuda>>(CudaDevice::default());
     }
+    job.run::<Autodiff<NdArray>>(NdArrayDevice::default())
 }
 
 /// A group of problems prepared for one forward pass of a network: what the network reads, what

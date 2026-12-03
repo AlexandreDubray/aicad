@@ -22,13 +22,20 @@ rand = "0.10"
 deepsize = "0.2.0"
 # need to deactivate op-fusion due to a bug in cubecl resulting in invalid memory access
 #burn = { version = "~0.21", features = ["train", "ndarray", "cuda"] }
-burn = { version = "~0.21", default-features = false, features = ["train", "ndarray", "cuda", "std", "autotune"], optional = true }
+# The CPU backend everywhere; the CUDA backend is added below where CUDA exists.
+burn = { version = "~0.21", default-features = false, features = ["train", "ndarray", "std", "autotune"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4"
 pyo3-log = { version = "0.13", optional = true }
 dyn-clone = "1"
 indicatif = { version = "0.18", features = ["rayon"] }
+
+# The CUDA backend of burn, on every platform with CUDA (macOS has none). The CUDA libraries are
+# loaded at run time, so building needs no CUDA installation, and a machine without a GPU falls
+# back on the CPU (see `neural::cuda_available`).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+burn = { version = "~0.21", default-features = false, features = ["cuda"], optional = true }
 
 [features]
 default = []
@@ -39,6 +46,9 @@ learning = ["dep:burn"]
 # with `learning` for the training and the neural searches; without it the bindings stop at the
 # compiler, sampling and belief propagation.
 python = ["dep:pyo3", "dep:pyo3-log", "pyo3/extension-module"]
+# The stable ABI of Python (abi3) from 3.11 on: one wheel per platform for every later Python.
+# For the release wheels; a local build keeps the faster, version-specific ABI.
+abi3 = ["python", "pyo3/abi3-py311"]
 
 [package.metadata.docs.rs]
 # The learning modules are documented too, although docs.rs has no GPU: it only builds the docs.

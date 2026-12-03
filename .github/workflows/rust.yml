@@ -76,8 +76,7 @@ jobs:
   # The Python package in both builds: the slim wheel (no burn) must work and refuse learning
   # clearly, the full wheel runs everything. The user guide executes its examples, so building
   # it with -W is also the test that the guide matches the library. The slim wheel also runs on
-  # the oldest Python that pyproject.toml accepts (`requires-python`), on a runner that still
-  # provides it.
+  # the oldest Python that pyproject.toml accepts (`requires-python`).
   python:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -93,8 +92,8 @@ jobs:
             os: ubuntu-latest
           - name: slim-oldest
             features: python
-            python: "3.8"
-            os: ubuntu-22.04
+            python: "3.11"
+            os: ubuntu-latest
     name: python (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
@@ -114,9 +113,8 @@ jobs:
       - run: .venv/bin/python -m pytest -q -rs
       # The stub `python/aicad/_core.pyi` is written by hand: stubtest compares it with the
       # module just built, so a binding that changes without its stub fails here. The slim build
-      # has no training, which its own allowlist declares. Recent mypy needs Python 3.9 or later.
+      # has no training, which its own allowlist declares.
       - name: The stub matches the native module
-        if: matrix.python != '3.8'
         run: |
           .venv/bin/pip install mypy
           allow="--allowlist python/stubtest/allowlist.txt"
