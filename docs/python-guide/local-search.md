@@ -12,21 +12,21 @@ kernelspec:
 # Local search
 
 A compiled diagram answers questions about a model; a **local search** finds solutions to problems
-that are too large to compile. Every search of `pyaicad` runs the same loop. It starts from a random
+that are too large to compile. Every search of `aicad` runs the same loop. It starts from a random
 assignment, and at each iteration *destroys* some variables (frees them) and *repairs* them (picks
 new values that satisfy the constraints as well as it can), until it finds a solution or reaches
 a limit. The searches differ only in how they repair:
 
-- {class}`~pyaicad.BeliefPropagationSearch` repairs with belief propagation on the diagrams of the
+- {class}`~aicad.BeliefPropagationSearch` repairs with belief propagation on the diagrams of the
   constraints, from uniform probabilities. It needs nothing but the problem.
-- {class}`~pyaicad.NeuralPriorSearch` and {class}`~pyaicad.NeuralPriorBPSearch` start from the
+- {class}`~aicad.NeuralPriorSearch` and {class}`~aicad.NeuralPriorBPSearch` start from the
   predictions of a trained network (see [](learning.md); full build).
-- {class}`~pyaicad.NeuralRelaxedMddSearch` also starts from a trained network, and repairs along a
+- {class}`~aicad.NeuralRelaxedMddSearch` also starts from a trained network, and repairs along a
   path of a relaxed diagram of the whole model, of at most `width` nodes per layer, sampled with
   the network's probabilities (full build).
 
 A local search finds solutions but cannot prove that there are none, with one exception: the
-relaxed diagram of {class}`~pyaicad.NeuralRelaxedMddSearch` holds every solution, so a diagram
+relaxed diagram of {class}`~aicad.NeuralRelaxedMddSearch` holds every solution, so a diagram
 without any path proves the model infeasible (`Status.INFEASIBLE`), and a path of exact nodes is a
 solution found before the first step. Otherwise, to prove that a model has no solution, compile it.
 
@@ -37,7 +37,7 @@ colouring is known to exist. Generating problems is up to you; the library only 
 
 ```{code-cell} python
 import random
-import pyaicad as ac
+import aicad as ac
 
 def coloring(rng, nodes, colours, degree):
     """A random feasible graph colouring: hide a colouring, draw edges between nodes of other colours."""
@@ -59,7 +59,7 @@ print(problems[0])
 ## Running a search
 
 `local_search` takes a problem (or a list of problems, stepped together as one batch), a search and
-its limits. A {class}`~pyaicad.Limits` applies to each problem separately; whichever limit is
+its limits. A {class}`~aicad.Limits` applies to each problem separately; whichever limit is
 reached first stops the search.
 
 ```{code-cell} python
@@ -84,14 +84,14 @@ for destroy in ("random", "worst", "related"):
 ```
 
 Problem knowledge enters through *destroy units*: groups of variables that a repair should change
-together, declared on the model with {meth}`~pyaicad.Model.add_destroy_unit`. The `"unit"` operator
+together, declared on the model with {meth}`~aicad.Model.add_destroy_unit`. The `"unit"` operator
 frees whole units, those with a variable in a violated constraint more often, until the destroy
 fraction is reached; without declared units, it uses the scopes of the constraints that fit in the
 fraction, so that a constraint over most of the variables never turns a repair into a restart.
 
 ## Results
 
-A {class}`~pyaicad.Result` carries the assignment when one was found, and how the search went.
+A {class}`~aicad.Result` carries the assignment when one was found, and how the search went.
 
 ```{code-cell} python
 best = search.with_(destroy="worst", destroy_fraction=0.2)

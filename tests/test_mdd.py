@@ -1,6 +1,6 @@
 import pytest
 
-import pyaicad as ac
+import aicad as ac
 from oracle import solutions
 
 

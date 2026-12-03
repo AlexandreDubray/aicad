@@ -1,4 +1,4 @@
-"""Exceptions raised by pyaicad."""
+"""Exceptions raised by aicad."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ __all__ = ["AicadError", "ModelError", "CheckpointError", "FeatureUnavailableErr
 
 
 class AicadError(Exception):
-    """Base class of the errors raised by pyaicad itself."""
+    """Base class of the errors raised by aicad itself."""
 
 
 class ModelError(AicadError, ValueError):
@@ -19,7 +19,7 @@ class CheckpointError(AicadError):
 
 
 class FeatureUnavailableError(AicadError):
-    """The feature needs a part of pyaicad that this build does not include.
+    """The feature needs a part of aicad that this build does not include.
 
     Training and the neural searches come with the ``learning`` feature of the native library.
     """

@@ -21,7 +21,7 @@
 //! - **Plain data.** The variants hold a message, and the I/O error that caused the failure when
 //!   there is one ([`std::error::Error::source`]), so an [`Error`] is `Send + Sync + 'static` and
 //!   can cross threads and be boxed into any error type.
-//! - **Python.** The bindings turn each variant into an exception of `pyaicad.errors` (see the
+//! - **Python.** The bindings turn each variant into an exception of `aicad.errors` (see the
 //!   Python package): an invalid argument into `ValueError`, incompatible problems into
 //!   `ModelError`, an I/O failure into `OSError` and a checkpoint failure into `CheckpointError`.
 

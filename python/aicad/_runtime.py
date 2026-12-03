@@ -21,7 +21,7 @@ __all__ = [
     "require_learning",
 ]
 
-#: Whether this build of pyaicad includes training and the neural searches (the ``learning``
+#: Whether this build of aicad includes training and the neural searches (the ``learning``
 #: feature of the native library, which is heavy to build). Compilation, sampling and the
 #: belief-propagation search are always there.
 HAS_LEARNING: bool = bool(getattr(_core, "HAS_LEARNING", False))
@@ -63,13 +63,13 @@ def version() -> BuildInfo:
     """Returns the build of the library that is running: its version, the commit it was built
     from, the Rust compiler and the build settings.
 
-    >>> import pyaicad as ac
+    >>> import aicad as ac
     >>> ac.version().profile in ("debug", "release")
     True
 
     Benchmarks are only comparable between commits, so run them from a clean copy of a commit
     and keep this with the results. The same record is the first line of every file written by
-    :func:`pyaicad.diagnostics.enable_data_log`.
+    :func:`aicad.diagnostics.enable_data_log`.
     """
     info = dict(_core.build_info())
     info["features"] = tuple(info["features"])
@@ -80,7 +80,7 @@ def require_learning(what: str) -> None:
     """Raises :class:`FeatureUnavailableError` naming ``what`` if the build has no ``learning``."""
     if not HAS_LEARNING:
         raise FeatureUnavailableError(
-            f"{what} needs the learning part of pyaicad, which this build does not include. "
+            f"{what} needs the learning part of aicad, which this build does not include. "
             "Install the full build, or build from source with `maturin develop --features learning`."
         )
 

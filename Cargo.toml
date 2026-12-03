@@ -35,7 +35,7 @@ default = []
 # Training and the neural searches: pulls in burn, which is heavy to build. The MDD compiler,
 # sampling, belief propagation and the belief-propagation local search do not need it.
 learning = ["dep:burn"]
-# The Python bindings (the `pyaicad` package). Built by maturin, never needed from Rust. Combine
+# The Python bindings (the Python package `aicad`). Built by maturin, never needed from Rust. Combine
 # with `learning` for the training and the neural searches; without it the bindings stop at the
 # compiler, sampling and belief propagation.
 python = ["dep:pyo3", "dep:pyo3-log", "pyo3/extension-module"]

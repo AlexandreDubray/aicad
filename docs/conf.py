@@ -1,17 +1,17 @@
-"""Sphinx configuration of the pyaicad documentation.
+"""Sphinx configuration of the aicad documentation.
 
 Every code cell of the guide is executed when the documentation is built, so a guide that does
 not match the library fails the build. The chapters about training need the full build of
-pyaicad (the ``learning`` feature) and are skipped when it is not installed.
+aicad (the ``learning`` feature) and are skipped when it is not installed.
 """
 
 html_static_path=["_static"]
 
-import pyaicad
+import aicad
 
-project = "pyaicad"
+project = "aicad"
 author = "Alexandre Dubray"
-release = pyaicad.__version__
+release = aicad.__version__
 
 extensions = [
     "myst_nb",

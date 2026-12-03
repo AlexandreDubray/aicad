@@ -11,28 +11,28 @@ kernelspec:
 
 # Installation
 
-`aicad` is a Rust crate, and `pyaicad` is the Python package built from it. Install the one you need.
+`aicad` is a Rust crate, and a Python package of the same name built from it. Install the one you need.
 
 ## Python
 
 ```
-pip install pyaicad
+pip install aicad
 ```
 
-`pyaicad` comes in two builds of the same package.
+`aicad` comes in two builds of the same package.
 
 The **slim build** has the modelling, the compiler and the diagrams, and the local search with
 belief propagation (`BeliefPropagationSearch`). It has no heavy dependency.
 
 The **full build** adds training and the neural searches (`NeuralPriorSearch`,
-`NeuralPriorBPSearch`, `pyaicad.learning`). It embeds the deep-learning framework
+`NeuralPriorBPSearch`, `aicad.learning`). It embeds the deep-learning framework
 [burn](https://burn.dev), which takes a long time to compile.
 
-`pyaicad.HAS_LEARNING` tells which one is installed. Asking the slim build for something that needs
+`aicad.HAS_LEARNING` tells which one is installed. Asking the slim build for something that needs
 the full one raises `FeatureUnavailableError`, with a message saying so.
 
 ```{code-cell} python
-import pyaicad as ac
+import aicad as ac
 
 print(ac.__version__, "- learning included:", ac.HAS_LEARNING)
 ```

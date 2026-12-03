@@ -8,7 +8,7 @@ constraints; :class:`NeuralPriorSearch` starts from the predictions of a trained
 :class:`NeuralPriorBPSearch` then refines them with belief propagation, and
 :class:`NeuralRelaxedMddSearch` samples them along the paths of a relaxed diagram of the model.
 
->>> import pyaicad as ac
+>>> import aicad as ac
 >>> m = ac.Model()
 >>> x = m.int_vars(3, domain=range(3))
 >>> m.add(ac.all_different(x))
@@ -18,7 +18,7 @@ constraints; :class:`NeuralPriorSearch` starts from the predictions of a trained
 (<Status.FEASIBLE: 'feasible'>, True)
 
 Only :class:`NeuralRelaxedMddSearch` can prove that a model has no solution, when its relaxed
-diagram has no path; otherwise, compile the model (:class:`pyaicad.Compiler`).
+diagram has no path; otherwise, compile the model (:class:`aicad.Compiler`).
 """
 
 from __future__ import annotations
@@ -203,12 +203,12 @@ class NeuralPriorSearch(_LocalSearch):
     crate (``neural::consformer`` for ConsFormer).
 
     Args:
-        checkpoint: The trained network, a :class:`~pyaicad.learning.Checkpoint` or the path of
+        checkpoint: The trained network, a :class:`~aicad.learning.Checkpoint` or the path of
             one.
         destroy: Which variables are repaired at each iteration: ``"random"`` ones, the ``"worst"``
             ones (those in the most violated constraints), ``"related"`` ones (the scopes of
             random constraints) or whole ``"unit"``\ s (the destroy units of the model, see
-            :meth:`~pyaicad.Model.add_destroy_unit`, those of violated constraints first).
+            :meth:`~aicad.Model.add_destroy_unit`, those of violated constraints first).
         destroy_fraction: The fraction of the variables repaired at each iteration.
         stochastic: Sample the values from the network's prediction instead of taking the most
             likely ones.
@@ -253,7 +253,7 @@ class NeuralPriorBPSearch(_LocalSearch):
     crate (``neural::consformer`` for ConsFormer).
 
     Args:
-        checkpoint: The trained network, a :class:`~pyaicad.learning.Checkpoint` or the path of
+        checkpoint: The trained network, a :class:`~aicad.learning.Checkpoint` or the path of
             one.
         destroy: Which variables are repaired at each iteration; see :class:`NeuralPriorSearch`.
             ``"related"`` by default, which suits the refinement.
@@ -361,7 +361,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
     crate (``neural::consformer`` for ConsFormer).
 
     Args:
-        checkpoint: The trained network, a :class:`~pyaicad.learning.Checkpoint` or the path of
+        checkpoint: The trained network, a :class:`~aicad.learning.Checkpoint` or the path of
             one.
         destroy: Which variables are repaired at each iteration; see :class:`NeuralPriorSearch`.
         destroy_fraction: The fraction of the variables repaired at each iteration.
@@ -369,9 +369,9 @@ class NeuralRelaxedMddSearch(_LocalSearch):
         temperature: Softens (above 1) or sharpens (below 1) the network's prediction before it
             weights the paths.
         max_passes: The most passes of the refinement that compiles each diagram, as in
-            :meth:`pyaicad.Compiler.compile`; ``None`` refines to the fix point. The later passes
+            :meth:`aicad.Compiler.compile`; ``None`` refines to the fix point. The later passes
             tighten a diagram little for what they cost.
-        compile_limits: Bounds the compilation of each diagram (:class:`pyaicad.CompileLimits`).
+        compile_limits: Bounds the compilation of each diagram (:class:`aicad.CompileLimits`).
             A compilation that reaches a limit keeps the diagram built so far, still a valid
             relaxation, and the search uses it. The compilation time counts in the ``runtime``
             and ``compile_time`` of the result, and in the time limit of the search.
@@ -465,7 +465,7 @@ def local_search(
         limits: When to stop, per problem. No limit by default: a search that finds no solution
             then runs forever.
         seed: Makes the run reproducible: it seeds the search and every other source of randomness
-            (as :func:`pyaicad.set_seed` does). Unset, the run follows the current state of those.
+            (as :func:`aicad.set_seed` does). Unset, the run follows the current state of those.
     """
     if not isinstance(search, _SEARCHES):
         raise TypeError(

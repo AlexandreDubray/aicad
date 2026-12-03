@@ -46,7 +46,7 @@
 //!
 //! Nothing is recorded unless the caller opens a sink: training, solving and compiling never
 //! start one themselves. A script that wants the timings of a training run calls
-//! `pyaicad.diagnostics.enable_data_log` before training and `disable_data_log` after it,
+//! `aicad.diagnostics.enable_data_log` before training and `disable_data_log` after it,
 //! before running inference, so the file holds exactly what it asked for.
 //!
 //! # Design notes

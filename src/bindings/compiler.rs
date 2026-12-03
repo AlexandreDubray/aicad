@@ -79,7 +79,7 @@ fn refine_detached(
     }
 }
 
-/// A [`StopReason`] as Python names it (see `pyaicad.StopReason`).
+/// A [`StopReason`] as Python names it (see `aicad.StopReason`).
 fn stop_reason_name(reason: StopReason) -> &'static str {
     match reason {
         StopReason::TimeLimit => "time limit",

@@ -7,10 +7,10 @@ _Blazingly fast_ MDD compilation for constraint satisfaction problems with searc
 Compile a set of constraints into a decision diagram, query it, or solve it, with or without a
 trained neural network.
 
-`aicad` is a Rust crate, and `pyaicad` is the Python package built on it.
+`aicad` is a Rust crate, and a Python package of the same name built on it.
 
 ```python
-import pyaicad as ac
+import aicad as ac
 
 model = ac.Model()
 x = model.int_vars((4, 4), domain=range(4))              # a 4 x 4 grid of variables

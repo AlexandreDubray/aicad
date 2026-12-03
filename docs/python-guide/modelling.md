@@ -11,7 +11,7 @@ kernelspec:
 
 # Modelling
 
-A problem is a {class}`~pyaicad.Model`: variables with finite integer domains, and constraints
+A problem is a {class}`~aicad.Model`: variables with finite integer domains, and constraints
 over them. Everything else in the library starts from a model.
 
 ## Variables
@@ -20,7 +20,7 @@ over them. Everything else in the library starts from a model.
 lists, so a roster of 3 nurses over 5 days is a 3 by 5 grid.
 
 ```{code-cell} python
-import pyaicad as ac
+import aicad as ac
 
 DAYS, NURSES = 5, 3
 OFF, DAY, NIGHT = 0, 1, 2
@@ -36,10 +36,10 @@ that `int_vars` returned.
 ## Constraints
 
 Constraints are built by functions and added to the model with `add`, one at a time or as any
-iterable. The available ones are {func}`~pyaicad.all_different`, {func}`~pyaicad.not_equal`,
-{func}`~pyaicad.equal`, {func}`~pyaicad.among`, {func}`~pyaicad.at_least`,
-{func}`~pyaicad.sum_equals`, {func}`~pyaicad.gcc`, {func}`~pyaicad.regular`,
-{func}`~pyaicad.table` and {func}`~pyaicad.disjunctive`.
+iterable. The available ones are {func}`~aicad.all_different`, {func}`~aicad.not_equal`,
+{func}`~aicad.equal`, {func}`~aicad.among`, {func}`~aicad.at_least`,
+{func}`~aicad.sum_equals`, {func}`~aicad.gcc`, {func}`~aicad.regular`,
+{func}`~aicad.table` and {func}`~aicad.disjunctive`.
 
 ```{code-cell} python
 # Every day has exactly one nurse on the night shift and one or two on the day shift.

@@ -2,7 +2,7 @@
 
 ## A Rust crate and a Python package
 
-`aicad` is a Rust crate, and `pyaicad` is the Python package built from it. The Python bindings are
+`aicad` is a Rust crate, and a Python package of the same name built from it. The Python bindings are
 thin wrappers over public Rust items: they translate arguments and errors, and hold no algorithm.
 The rule behind the design is that **everything that can be done from Python can be done from
 Rust**, so that applications that care about runtime can use the Rust API directly. A feature is
@@ -17,7 +17,7 @@ in your own.
 The modules are layered, and a module only depends on the ones before it:
 
 ```
-utils < modelling < constraints < mdd < sampling < bp < destroy < neural < learning < local_search < pyaicad
+utils < modelling < constraints < mdd < sampling < bp < destroy < neural < learning < local_search < bindings
 ```
 
 `scripts/check_layering.py` enforces the order in CI. When a change needs something from a later
@@ -29,12 +29,12 @@ layer, the code usually belongs in a later layer.
 |------------|-----------------------------------------------------------------------|
 | (default)  | Modelling, constraints, MDD compiler, sampling, belief propagation, destroy operators, the local-search engine and the belief-propagation search. No heavy dependency. |
 | `learning` | The [burn](https://burn.dev) dependency: `neural`, `learning`, and the neural searches. |
-| `python`   | The PyO3 bindings (`pyaicad`). Combine with `learning` for the full wheel. |
+| `python`   | The PyO3 bindings (the Python package `aicad`, in `src/bindings`). Combine with `learning` for the full wheel. |
 
 Code that needs burn is gated with `#[cfg(feature = "learning")]`. A change must build and pass its
 tests with and without the feature (see [](checklist.md)). The Python package is built in two
 flavours, *slim* (`--features python`) and *full* (`--features python,learning`); the Python side
-reads `pyaicad.HAS_LEARNING` and raises `FeatureUnavailableError` when the slim build is asked for
+reads `aicad.HAS_LEARNING` and raises `FeatureUnavailableError` when the slim build is asked for
 something that needs learning.
 
 ## Where the documentation is

@@ -5,7 +5,7 @@ import sys
 import numpy as np
 import pytest
 
-import pyaicad as ac
+import aicad as ac
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def restore_threads():
 
 def test_the_default_is_at_least_one_and_at_most_the_cores():
     out = subprocess.run(
-        [sys.executable, "-c", "import pyaicad; print(pyaicad.get_num_threads())"],
+        [sys.executable, "-c", "import aicad; print(aicad.get_num_threads())"],
         capture_output=True,
         text=True,
         check=True,
@@ -70,7 +70,7 @@ def test_version_reports_the_running_build():
 def test_a_data_log_starts_with_the_build_info(tmp_path):
     import json
 
-    import pyaicad.diagnostics as diag
+    import aicad.diagnostics as diag
 
     path = tmp_path / "log.jsonl"
     diag.enable_data_log(path)

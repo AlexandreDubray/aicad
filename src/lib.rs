@@ -3,7 +3,7 @@
 //! MDD compilation for constraint satisfaction problems, with strategies built on top of it:
 //! belief propagation, local search, and local search guided by a trained neural network.
 //!
-//! Everything the Python package `pyaicad` does is available here too, for applications that
+//! Everything the Python package `aicad` does is available here too, for applications that
 //! cannot afford the interpreter. The Rust API is **experimental** and may change between minor
 //! versions until its users have shaped it.
 //!
@@ -27,7 +27,7 @@
 //!   and the local searches that use them. It pulls in [burn](https://burn.dev), which is heavy to
 //!   build; the compiler, sampling, belief propagation and the belief-propagation local search do
 //!   not need it.
-//! - `python` (off by default): the bindings built by maturin into `pyaicad`, and never needed from
+//! - `python` (off by default): the bindings built by maturin into `aicad`, and never needed from
 //!   Rust. Combined with `learning` they give the full wheel; alone, the slim one.
 //!
 //! # Settings
@@ -77,7 +77,7 @@ pub mod learning;
 pub mod neural;
 
 #[cfg(feature = "python")]
-mod pyaicad;
+mod bindings;
 
 mod utils;
 

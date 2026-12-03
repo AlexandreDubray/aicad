@@ -1,6 +1,6 @@
 """Compiling a model into a multi-valued decision diagram (MDD).
 
->>> import pyaicad as ac
+>>> import aicad as ac
 >>> m = ac.Model()
 >>> x = m.int_vars(3, domain=range(3))
 >>> m.add(ac.all_different(x))
@@ -69,7 +69,7 @@ class CompileLimits:
 
     Built from no limit, one limit at a time:
 
-    >>> import pyaicad as ac
+    >>> import aicad as ac
     >>> limits = ac.CompileLimits().with_time_limit(10).with_node_limit(100_000)
     >>> limits.time_limit, limits.node_limit
     (10.0, 100000)
@@ -135,7 +135,7 @@ class Compiler:
     when the compiler is created. Each diagram is independent of the others and can be refined
     further (:meth:`MDD.refine`) until it is frozen (:meth:`MDD.freeze`).
 
-    >>> import pyaicad as ac
+    >>> import aicad as ac
     >>> m = ac.Model()
     >>> x = m.int_vars(3, domain=range(3))
     >>> m.add(ac.all_different(x))
@@ -204,7 +204,7 @@ class Compiler:
         not hold the GIL, so other threads run meanwhile; Python only handles Ctrl-C in the main
         thread, so a compilation in another thread is stopped by ``limits`` only.
 
-        >>> import pyaicad as ac
+        >>> import aicad as ac
         >>> m = ac.Model()
         >>> x = m.int_vars(8, domain=range(8))
         >>> m.add(ac.all_different(x))
@@ -360,7 +360,7 @@ class MDD:
 
         In an exact diagram every solution is equally likely to be drawn. A path of a relaxed
         diagram is not necessarily a solution: check it with :meth:`Model.check`. Call
-        :func:`pyaicad.set_seed` first to make them reproducible. Empty if the model is
+        :func:`aicad.set_seed` first to make them reproducible. Empty if the model is
         unsatisfiable.
         """
         if self.is_unsat:

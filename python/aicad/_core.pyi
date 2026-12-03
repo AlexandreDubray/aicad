@@ -1,6 +1,6 @@
-"""Type stub for the native extension. Private: use the `pyaicad` package instead.
+"""Type stub for the native extension. Private: use the `aicad` package instead.
 
-Kept in step with `src/pyaicad/` by `stubtest` in CI (see `.github/workflows/rust.yml`): a binding
+Kept in step with `src/bindings/` by `stubtest` in CI (see `.github/workflows/rust.yml`): a binding
 that changes without its stub fails the build.
 """
 

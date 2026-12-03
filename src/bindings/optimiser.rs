@@ -2,7 +2,7 @@
 //!
 //! One class per optimiser, each holding every hyper-parameter, so that the Python side can pick
 //! an optimiser by building the matching class. The defaults live in Python (the dataclasses
-//! of `pyaicad.learning`); nothing here chooses a value.
+//! of `aicad.learning`); nothing here chooses a value.
 
 use burn::grad_clipping::GradientClippingConfig;
 use burn::optim::decay::WeightDecayConfig;

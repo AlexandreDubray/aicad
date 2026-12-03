@@ -3,13 +3,13 @@
 A model is plain Python data. It records the variables and constraints added to it and builds the
 native problem only when something needs it (compiling, solving, training, checking an
 assignment). The consequences are that a model can be extended after it has been compiled, copied,
-and pickled, and that every mistake in it is reported as a :class:`~pyaicad.ModelError` when the
+and pickled, and that every mistake in it is reported as a :class:`~aicad.ModelError` when the
 constraint is built, instead of as a failure somewhere in the native code.
 
 Variables have no names: a :class:`Var` is a handle returned by the model, and an assignment is a
 list of values in the order in which the variables were created.
 
->>> import pyaicad as ac
+>>> import aicad as ac
 >>> m = ac.Model()
 >>> x = m.int_vars(3, domain=range(1, 4))
 >>> m.add(ac.all_different(x))
@@ -363,7 +363,7 @@ def table(variables: Iterable[Var], tuples: Iterable[Iterable[int]]) -> Constrai
     and a tuple with a value that is not in the domain of its variable is never used. With no
     tuple at all the constraint cannot be satisfied.
 
-    >>> import pyaicad as ac
+    >>> import aicad as ac
     >>> m = ac.Model()
     >>> x, y = m.int_vars(2, domain=range(3))
     >>> m.add(ac.table([x, y], [(0, 1), (1, 2), (2, 0)]))
@@ -421,7 +421,7 @@ def disjunctive(
     Not every job has to appear (another constraint decides on which machine each one runs), a
     precedence only binds the jobs that appear, and the lists still have one entry per job.
 
-    >>> import pyaicad as ac
+    >>> import aicad as ac
     >>> m = ac.Model()
     >>> x = m.int_vars(3, domain=range(3))
     >>> # Job 1 has to be over by time 4: it cannot come after job 0.
@@ -616,7 +616,7 @@ class Model:
         of the constraints that fit in the destroy fraction. Units have no meaning for the
         constraints or for learned models.
 
-        >>> import pyaicad as ac
+        >>> import aicad as ac
         >>> m = ac.Model()
         >>> x = m.int_vars((2, 3), domain=range(3))
         >>> for row in x:

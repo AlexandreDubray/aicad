@@ -2,4 +2,4 @@
 # .github/workflows/rust.yml). Regular expressions on the full names.
 
 # pyo3 generates `__all__`; the stub does not repeat it.
-pyaicad\._core\.__all__
+aicad\._core\.__all__

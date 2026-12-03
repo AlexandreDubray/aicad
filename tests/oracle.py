@@ -2,8 +2,8 @@
 
 import itertools
 
-import pyaicad as ac
-from pyaicad import model as _m
+import aicad as ac
+from aicad import model as _m
 
 
 def holds(c, a):

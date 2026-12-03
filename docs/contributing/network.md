@@ -50,8 +50,8 @@ A network that ships with `aicad` additionally needs:
 2. A way for a checkpoint to say which network it holds. Today the Python and `solve` entry points
    load a checkpoint as ConsFormer; the first network after it has to record the architecture in the
    checkpoint's `config.json` and dispatch on it.
-3. The Python side: training entry points and a config class in `src/pyaicad/learn.rs`, a recipe in
-   `python/pyaicad/learning.py`, and `python/pyaicad/_core.pyi`. These stay thin: the settings are
+3. The Python side: training entry points and a config class in `src/bindings/learn.rs`, a recipe in
+   `python/aicad/learning.py`, and `python/aicad/_core.pyi`. These stay thin: the settings are
    converted and the Rust function does the work.
 
 Extending the neural search with a new architecture is meant to happen in your own crate or fork

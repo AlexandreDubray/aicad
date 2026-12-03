@@ -1,8 +1,8 @@
 import pytest
 from conftest import needs_learning
 
-import pyaicad as ac
-from pyaicad import CheckpointError, Limits, Status
+import aicad as ac
+from aicad import CheckpointError, Limits, Status
 
 
 def latin(n=3):

@@ -12,7 +12,7 @@ kernelspec:
 # Training a network
 
 ```{note}
-This chapter needs the full build of pyaicad (see [](../install.md)).
+This chapter needs the full build of aicad (see [](../install.md)).
 ```
 
 The neural searches repair with the predictions of a network. A network is trained on a set of
@@ -34,8 +34,8 @@ an error that names the problem.
 
 import random
 import tempfile
-import pyaicad as ac
-from pyaicad import learning
+import aicad as ac
+from aicad import learning
 
 def coloring(rng, nodes, colours, degree):
     hidden = [rng.randrange(colours) for _ in range(nodes)]

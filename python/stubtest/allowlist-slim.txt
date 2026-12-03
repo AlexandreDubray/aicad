@@ -1,5 +1,5 @@
 # What the slim build (without the `learning` feature) does not have, on top of allowlist.txt.
-pyaicad\._core\.PyConsFormerConfig.*
-pyaicad\._core\.PyOptimiser.*
-pyaicad\._core\.PyTrainingConfig.*
-pyaicad\._core\.train_consformer(_mdd)?
+aicad\._core\.PyConsFormerConfig.*
+aicad\._core\.PyOptimiser.*
+aicad\._core\.PyTrainingConfig.*
+aicad\._core\.train_consformer(_mdd)?

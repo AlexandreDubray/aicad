@@ -1,4 +1,4 @@
-"""pyaicad: MDD compilation and local search for constraint satisfaction problems.
+"""aicad: MDD compilation and local search for constraint satisfaction problems.
 
 The three things you do with it:
 
@@ -12,9 +12,9 @@ The three things you do with it:
   (:class:`NeuralPriorSearch`, :class:`NeuralPriorBPSearch`, :class:`NeuralRelaxedMddSearch`) or
   with belief propagation alone (:class:`BeliefPropagationSearch`).
 
-Networks for the neural searches are trained with :mod:`pyaicad.learning`.
+Networks for the neural searches are trained with :mod:`aicad.learning`.
 
->>> import pyaicad as ac
+>>> import aicad as ac
 >>> m = ac.Model()
 >>> x = m.int_vars(3, domain=range(3))
 >>> m.add(ac.all_different(x))
@@ -91,7 +91,7 @@ __all__ = [
     "Limits",
     "Result",
     "Status",
-    # learning (the rest is in pyaicad.learning)
+    # learning (the rest is in aicad.learning)
     "learning",
     # settings
     "set_seed",

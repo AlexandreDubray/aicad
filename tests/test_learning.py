@@ -1,9 +1,9 @@
 import pytest
 from conftest import needs_learning
 
-import pyaicad as ac
-from pyaicad import CheckpointError, learning
-from pyaicad.learning import SGD, Adam, AdamW, Dataset, Recipe
+import aicad as ac
+from aicad import CheckpointError, learning
+from aicad.learning import SGD, Adam, AdamW, Dataset, Recipe
 
 
 def latin_with_hint(n, hint):

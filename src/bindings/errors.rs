@@ -1,14 +1,14 @@
-//! The conversion of the crate's [`Error`](crate::Error) into Python exceptions.
+//! The conversion of the crate's [`Error`] into Python exceptions.
 //!
 //! Each variant becomes the exception that a Python caller would catch for it, so that the
-//! exceptions raised by the native module are those of the `pyaicad` package:
+//! exceptions raised by the native module are those of the `aicad` package:
 //!
 //! | `Error` | Python exception |
 //! |---|---|
 //! | `InvalidArgument` | `ValueError` |
-//! | `IncompatibleProblems` | `pyaicad.errors.ModelError` (a `ValueError`) |
+//! | `IncompatibleProblems` | `aicad.errors.ModelError` (a `ValueError`) |
 //! | `Io` | `OSError` |
-//! | `Checkpoint` | `pyaicad.errors.CheckpointError` |
+//! | `Checkpoint` | `aicad.errors.CheckpointError` |
 //!
 //! The message is the error's own (`Display`).
 
@@ -30,12 +30,12 @@ impl From<Error> for PyErr {
     }
 }
 
-/// The exception `name` of `pyaicad.errors` with `message`, or a `RuntimeError` if the module
+/// The exception `name` of `aicad.errors` with `message`, or a `RuntimeError` if the module
 /// cannot be imported (the native module used without its package).
 fn package_error(name: &str, message: String) -> PyErr {
     Python::attach(|py| {
         let class = py
-            .import("pyaicad.errors")
+            .import("aicad.errors")
             .and_then(|module| module.getattr(name))
             .and_then(|class| class.cast_into::<PyType>().map_err(PyErr::from));
         match class {

@@ -2,8 +2,8 @@ import pickle
 
 import pytest
 
-import pyaicad as ac
-from pyaicad import ModelError
+import aicad as ac
+from aicad import ModelError
 
 
 def test_variables_and_shapes():

@@ -16,7 +16,7 @@ layer. It keeps every solution as a path and adds paths that are not solutions, 
 is an upper bound on the number of solutions.
 
 ```{code-cell} python
-import pyaicad as ac
+import aicad as ac
 
 n = 4
 model = ac.Model()

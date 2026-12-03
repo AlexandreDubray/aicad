@@ -24,8 +24,8 @@ take an operator (`destroy_rows`, `ConsFormerBatcher::destroy`, the neural searc
 1. Write the struct and its `impl DestroyOperator` in `src/destroy.rs`, with a `fraction`-style field
    like the existing ones so that it can be built from `DestroyKind::build(fraction)`.
 2. Add a variant to `DestroyKind` and to its `build`.
-3. Add the variant to `PyDestroyKind` and its conversion in `src/pyaicad/local_search.rs`, and the
-   string name to the two tables in `python/pyaicad/search.py` and `python/pyaicad/learning.py`
+3. Add the variant to `PyDestroyKind` and its conversion in `src/bindings/local_search.rs`, and the
+   string name to the two tables in `python/aicad/search.py` and `python/aicad/learning.py`
    (`"random"`, `"worst"`, `"related"` today). Update the docstrings that list the names.
 
 ## Worked example: `RandomDestroy`

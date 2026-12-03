@@ -37,11 +37,11 @@ therefore has to be added to this crate; it cannot be plugged in from another on
    The property type must be `Clone + PartialEq + Eq + Hash + Debug`; equality and hashing compare
    the state, and the property holds nothing else.
 7. **Expose it to Python**:
-   - a method on `PyProblem` in `src/pyaicad/problem.rs` that checks its arguments and calls the
+   - a method on `PyProblem` in `src/bindings/problem.rs` that checks its arguments and calls the
      builder (errors are `PyValueError`s with a message that names the argument);
-   - a constraint class and a function in `python/pyaicad/model.py`, validating the arguments
+   - a constraint class and a function in `python/aicad/model.py`, validating the arguments
      with the helpers there and calling the native method in `_apply`;
-   - an export in `python/pyaicad/__init__.py`, an entry in `python/pyaicad/_core.pyi`, and a line
+   - an export in `python/aicad/__init__.py`, an entry in `python/aicad/_core.pyi`, and a line
      in `docs/api.md`.
 8. **Document it** where users look: the docstring of the Python function (with a small doctest)
    and, if it opens a new kind of model, a sentence in the modelling chapter of the Python and Rust guides.
@@ -136,7 +136,7 @@ pub fn sum(problem: &mut Problem, variables: Vec<VariableIndex>, target: isize) 
     problem.add_constraint(Sum::new(variables, target, problem))
 }
 
-// src/pyaicad/problem.rs, a method of PyProblem
+// src/bindings/problem.rs, a method of PyProblem
 fn add_sum(&mut self, scope: Vec<usize>, target: isize) -> PyResult<()> {
     let vars = scope.into_iter().map(VariableIndex).collect();
     sum(self.mutate()?, vars, target);
@@ -145,7 +145,7 @@ fn add_sum(&mut self, scope: Vec<usize>, target: isize) -> PyResult<()> {
 ```
 
 ```python
-# python/pyaicad/model.py
+# python/aicad/model.py
 @dataclass(frozen=True)
 class _SumEquals(Constraint):
     scope: Tuple[Var, ...]

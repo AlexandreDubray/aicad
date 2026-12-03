@@ -112,7 +112,7 @@ pub(crate) enum PyProblemsArg<'py> {
 /// The architecture of a local search and its settings, one variant per architecture.
 ///
 /// Every variant holds every setting, so that the Python side picks an architecture by building
-/// the matching variant; the defaults live in Python (the classes of `pyaicad.solve`).
+/// the matching variant; the defaults live in Python (the classes of `aicad.solve`).
 #[pyclass(from_py_object)]
 #[derive(Clone)]
 pub enum PySearch {
@@ -237,7 +237,7 @@ impl TryFrom<&PySearch> for SearchConfig {
             | PySearch::NeuralPriorBp { .. }
             | PySearch::NeuralRelaxedMdd { .. } => {
                 return Err(
-                    "the neural searches need a build of pyaicad with the `learning` \
+                    "the neural searches need a build of aicad with the `learning` \
                      feature"
                         .to_string(),
                 );

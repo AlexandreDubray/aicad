@@ -2,14 +2,14 @@
 
 A training set is a list of problems: one problem per training example. :class:`Dataset` splits a
 list into training and validation sets; :func:`fit` trains a network on it with a named
-recipe. The problems you evaluate on are kept apart by you and never given to :func:`fit`; the trained network is a :class:`Checkpoint` that the neural searches (:class:`pyaicad.NeuralPriorSearch`,
-:class:`pyaicad.NeuralPriorBPSearch`) solve with.
+recipe. The problems you evaluate on are kept apart by you and never given to :func:`fit`; the trained network is a :class:`Checkpoint` that the neural searches (:class:`aicad.NeuralPriorSearch`,
+:class:`aicad.NeuralPriorBPSearch`) solve with.
 
 Each network has its own restrictions on the problems it can be trained on and used with; they are
 documented with the network in the Rust crate (``neural::consformer`` for ConsFormer), not here.
 
->>> import pyaicad as ac
->>> from pyaicad import learning
+>>> import aicad as ac
+>>> from aicad import learning
 >>> ckpt = learning.fit(train_problems, "consformer-mdd", checkpoint_dir="ckpt", epochs=50)  # doctest: +SKIP
 >>> results = ac.local_search(test_problems, ac.NeuralPriorBPSearch(ckpt))  # doctest: +SKIP
 """
@@ -252,7 +252,7 @@ class Training:
     keeping the values of a random assignment. ``"random"`` (the default) takes each variable with
     probability ``mask_fraction``; ``"worst"``, ``"related"`` and ``"unit"`` are the destroy
     operators of the local search, destroying a ``mask_fraction`` of the variables (``"unit"``
-    frees whole destroy units of the model, see :meth:`pyaicad.Model.add_destroy_unit`). With the ``"mdd"`` loss and a
+    frees whole destroy units of the model, see :meth:`aicad.Model.add_destroy_unit`). With the ``"mdd"`` loss and a
     destroy operator, the kept variables are evidence in belief propagation, as in the repair of
     the local search, and the loss of a sample is the mean over the constraints that its kept
     values leave satisfiable: one they make infeasible has no gradient and would only add a
@@ -292,7 +292,7 @@ class Recipe:
     and refuses names it does not know.
 
     With the ``"mdd"`` loss, ``bp_rounds`` is the number of rounds of belief propagation (the one
-    of :class:`pyaicad.NeuralPriorBPSearch`) that label the diagram of each constraint before its
+    of :class:`aicad.NeuralPriorBPSearch`) that label the diagram of each constraint before its
     weighted model count is taken: the network's probabilities are the prior of each variable, and
     the diagram of a constraint is labelled with that prior tilted by what the *other* constraints
     say about the variable. The loss then sees the other constraints, and scores the weights that
@@ -558,7 +558,7 @@ def fit(
             problems you evaluate on.
         recipe: The name of a recipe in :data:`RECIPES`, or a :class:`Recipe`.
         checkpoint_dir: Where the network is written. Created if missing.
-        seed: Seeds the library's randomness (see :func:`pyaicad.set_seed`) before training, and
+        seed: Seeds the library's randomness (see :func:`aicad.set_seed`) before training, and
             the split of a plain list.
         **settings: Changes to the recipe, by name, as in :meth:`Recipe.replace`:
             ``fit(data, "consformer", checkpoint_dir="ckpt", epochs=50, embedding_size=64)``.

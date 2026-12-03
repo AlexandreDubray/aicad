@@ -1,7 +1,7 @@
 # aicad
 
 `aicad` compiles constraint satisfaction problems into decision diagrams (MDDs) and searches for
-solutions with the help of those diagrams. It is a Rust library, and a Python package, `pyaicad`,
+solutions with the help of those diagrams. It is a Rust library, and a Python package, `aicad`,
 built on it: everything that can be done from Python can be done from Rust. You describe a problem
 once, as a model, and then
 

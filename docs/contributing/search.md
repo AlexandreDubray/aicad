@@ -32,10 +32,10 @@ architecture that redraws the destroyed variables at random.
    `neural_prior.rs` for one that does.
 2. Add a variant holding the settings to `SearchConfig` in `src/local_search/config.rs` (gated on
    `learning` if it needs burn), and handle it in `solve` in `src/local_search/mod.rs`.
-3. Add a variant to `PySearch` in `src/pyaicad/local_search.rs` with its conversion. A pyo3 enum
+3. Add a variant to `PySearch` in `src/bindings/local_search.rs` with its conversion. A pyo3 enum
    cannot gate variants on a feature, so a variant that needs `learning` stays and the conversion
    returns an error without it.
-4. Add the search class to `python/pyaicad/search.py` (frozen dataclass, defaults, `with_`,
+4. Add the search class to `python/aicad/search.py` (frozen dataclass, defaults, `with_`,
    validation in `__post_init__`, `require_learning` if it needs the full build), export it, and add it
    to `_core.pyi` and `docs/api.md`.
 

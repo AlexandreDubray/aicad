@@ -11,13 +11,13 @@ kernelspec:
 
 # Compiling a model
 
-A {class}`~pyaicad.Compiler` turns a model into a decision diagram, an {class}`~pyaicad.MDD`. In
+A {class}`~aicad.Compiler` turns a model into a decision diagram, an {class}`~aicad.MDD`. In
 an **exact** diagram every path from the root to the sink is one solution of the model, so
 questions about the solutions are answered by reading the diagram instead of searching: how many
 there are, a random one, whether there is any.
 
 ```{code-cell} python
-import pyaicad as ac
+import aicad as ac
 
 # A 4 x 4 latin square: every row and every column holds each of 0..3 once.
 n = 4
@@ -99,11 +99,11 @@ print(ac.Compiler(small).compile().to_dot()[:200], "...")
 ## Limits and Ctrl-C
 
 An exact diagram can be too large to build: nothing else bounds the time and the memory of an
-exact compilation. {class}`~pyaicad.CompileLimits` bounds them, by a number of seconds and by a
+exact compilation. {class}`~aicad.CompileLimits` bounds them, by a number of seconds and by a
 number of nodes. When a limit is reached, the compilation returns the diagram it has built so
 far: a valid relaxation, in which every solution is still a path but some paths are not solutions.
-{attr}`~pyaicad.MDD.is_exact` and {attr}`~pyaicad.MDD.stop_reason` tell, and
-{meth}`~pyaicad.MDD.refine` continues from it.
+{attr}`~aicad.MDD.is_exact` and {attr}`~aicad.MDD.stop_reason` tell, and
+{meth}`~aicad.MDD.refine` continues from it.
 
 ```{code-cell} python
 permutations = ac.Model()

@@ -3,7 +3,7 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "pyaicad"
+name = "aicad"
 version = "1.0.0-rc.1"
 description = "MDD compilation for constraint satisfaction and search strategies built on it"
 requires-python = ">=3.8"
@@ -21,7 +21,7 @@ docs = ["sphinx>=7", "furo", "myst-nb>=1", "sphinx-copybutton"]
 
 [tool.maturin]
 python-source = "python"
-module-name = "pyaicad._core"
+module-name = "aicad._core"
 # The compiler, sampling and the belief-propagation search. Training and the neural searches are
 # the `learning` feature, which pulls in burn and is heavy to build: add it with
 # `maturin develop --features python,learning` (or `maturin build --release --features python,learning`).
@@ -29,5 +29,5 @@ module-name = "pyaicad._core"
 features = ["python"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "python/pyaicad"]
+testpaths = ["tests", "python/aicad"]
 addopts = "--doctest-modules"

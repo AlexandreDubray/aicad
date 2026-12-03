@@ -37,7 +37,7 @@ LAYERS = [
     ("neural", 7),
     ("learning", 8),
     ("local_search", 9),
-    ("pyaicad", 10),
+    ("bindings", 10),
 ]
 RANK = dict(LAYERS)
 

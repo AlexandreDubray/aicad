@@ -3,7 +3,7 @@
 ## Modelling
 
 ```{eval-rst}
-.. currentmodule:: pyaicad
+.. currentmodule:: aicad
 
 .. autoclass:: Model
    :members:
@@ -88,6 +88,6 @@
 These need the full build.
 
 ```{eval-rst}
-.. automodule:: pyaicad.learning
+.. automodule:: aicad.learning
    :members:
 ```
