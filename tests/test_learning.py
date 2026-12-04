@@ -334,6 +334,33 @@ def test_the_relaxed_mdd_search_settles_what_its_diagrams_prove(tmp_path):
 
 
 @needs_learning
+def test_the_relaxed_mdd_search_takes_an_order(tmp_path):
+    ckpt = learning.fit(
+        problems(6),
+        "consformer",
+        checkpoint_dir=tmp_path / "order",
+        seed=0,
+        epochs=1,
+        batch_size=2,
+        validation_interval=1,
+        embedding_size=8,
+        hidden_size=8,
+        expand_size=8,
+    )
+    test = latin_with_hint(3, 0)
+    # Column by column, as variables or as indices: wide enough to be exact, so settled at once.
+    by_columns = [test.variables[3 * row + col] for col in range(3) for row in range(3)]
+    for order in (by_columns, [v.index for v in by_columns]):
+        search = ac.NeuralRelaxedMddSearch(ckpt, width=100, order=order)
+        result = ac.local_search(test, search, ac.Limits(iterations=5))
+        assert result.status is ac.Status.FEASIBLE and result.iterations == 0
+    # An order that does not list every variable of the problem is refused when the search starts.
+    for order, message in ((range(8), "does not list variable 8"), (range(10), "has 9 variables")):
+        search = ac.NeuralRelaxedMddSearch(ckpt, width=4, order=list(order))
+        with pytest.raises(ValueError, match=message):
+            ac.local_search(test, search, ac.Limits(iterations=1))
+
+
 def rostering(seed):
     """3 nurses on 2 days, 0 off and 1, 2 the shifts: each nurse works one day (among), takes
     shift 2 at most once (gcc), and each day has a nurse on shift 1 (at_least)."""
@@ -364,6 +391,7 @@ def test_the_consformer_loss_trains_on_counting_constraints(tmp_path):
     assert ckpt.domain_size == 3
 
 
+@needs_learning
 def test_fit_takes_a_plain_list_and_a_domain_size(tmp_path):
     ckpt = learning.fit(
         problems(6),

@@ -453,22 +453,25 @@ mod tests {
 
     #[test]
     fn a_coverage_deficit_raises_the_logits_of_the_shift() {
-        // Every variable leans to value 0 (off): the AtLeast constraints miss their nurse, and the
-        // Among ones their working day. The gradient of the loss lowers the logits of 0 and
-        // raises those of the shifts: gradient descent moves towards the counted values.
+        // Three variables lean to value 0 (off) while at least two must take value 1: the
+        // gradient of the penalty lowers the logits of 0 and raises those of 1 for every variable,
+        // so gradient descent moves towards the counted value. The penalty is taken on the plain
+        // softmax, without the Gumbel noise of the full loss, so that the test is deterministic.
         let device = NdArrayDevice::default();
-        let batch = batch_of::<Ad>(vec![rostering_problem()], &device);
-        let mut flat = vec![0.0f32; 6 * 3];
-        for variable in 0..6 {
-            flat[variable * 3] = 3.0;
-        }
-        let logits: Tensor<Ad, 3> = Tensor::<Ad, 1>::from_data(flat.as_slice(), &device)
-            .reshape([1, 6, 3])
-            .require_grad();
-        let loss = ConsFormerLoss.loss(logits.clone(), &batch);
-        let grads = loss.backward();
+        let logits: Tensor<Ad, 2> = Tensor::<Ad, 1>::from_data(
+            [3.0f32, 0.0, 0.0, 3.0, 0.0, 0.0, 3.0, 0.0, 0.0].as_slice(),
+            &device,
+        )
+        .reshape([3, 3])
+        .require_grad();
+        let probs = burn::tensor::activation::softmax(logits.clone(), 1);
+        let values: FxHashSet<isize> = std::iter::once(1).collect();
+        let mut group = CountGroup::default();
+        group.push(&[0, 1, 2], CountBound::new(&values, 2, 3, 3));
+        let penalty = group.penalty(probs, 3);
+        let grads = penalty.backward();
         let grad: Vec<f32> = logits.grad(&grads).unwrap().into_data().to_vec().unwrap();
-        for variable in 0..6 {
+        for variable in 0..3 {
             assert!(grad[variable * 3] > 0.0, "variable {variable}: {grad:?}");
             assert!(
                 grad[variable * 3 + 1] < 0.0,

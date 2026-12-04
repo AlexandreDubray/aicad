@@ -40,7 +40,7 @@ use rand::rngs::StdRng;
 use crate::destroy::{DestroyKind, DestroyOperator};
 use crate::mdd::CompileLimits;
 use crate::mdd::arena::MddCompilationConfig;
-use crate::mdd::heuristics::SplitHeuristic;
+use crate::mdd::heuristics::{OrderingHeuristic, SplitHeuristic};
 use crate::modelling::Problem;
 use crate::modelling::Solution;
 use crate::neural::consformer::{ConsFormer, ConsFormerBatch, ConsFormerConfig};
@@ -446,12 +446,18 @@ pub struct NeuralRelaxedMddSearchConfig {
     pub temperature: f64,
     /// How the refinement that compiles each relaxed MDD splits nodes (see [`SplitHeuristic`]).
     pub split: SplitHeuristic,
+    /// The order of the layers of each relaxed MDD (see [`OrderingHeuristic`]). A
+    /// [`OrderingHeuristic::Custom`] order applies to every problem of the search, and must list
+    /// each of its variables once: [`SearchArchitecture::setup`] refuses a problem it does not
+    /// suit.
+    pub ordering: OrderingHeuristic,
 }
 
 impl Default for NeuralRelaxedMddSearchConfig {
     /// The related destroy operator, freeing every variable: each step draws a whole path of the
     /// diagram by the network's probabilities, at temperature 1. The diagrams are refined to the fix
-    /// point with [`SplitHeuristic::ThenMerge`].
+    /// point with [`SplitHeuristic::ThenMerge`], in the order of
+    /// [`OrderingHeuristic::MinDomMaxLinked`].
     fn default() -> Self {
         Self {
             destroy_kind: DestroyKind::Related,
@@ -461,6 +467,7 @@ impl Default for NeuralRelaxedMddSearchConfig {
             compile_limits: CompileLimits::new(),
             temperature: 1.0,
             split: SplitHeuristic::ThenMerge,
+            ordering: OrderingHeuristic::MinDomMaxLinked,
         }
     }
 }
@@ -506,7 +513,8 @@ where
                 batch: PhantomData,
             },
             repair: RelaxedMddRepair::new(config.width, config.max_passes, config.compile_limits)
-                .with_split(config.split),
+                .with_split(config.split)
+                .with_ordering(config.ordering.clone()),
             temperature: config.temperature,
         }
     }
@@ -520,6 +528,9 @@ where
 {
     fn setup<'a>(&'a self, problems: &[Arc<Problem>]) -> crate::Result<Box<dyn SearchState + 'a>> {
         Ba::check_problems(problems)?;
+        for problem in problems {
+            self.repair.check_order(problem)?;
+        }
         Ok(Box::new(NeuralRelaxedMddState {
             search: self,
             repair: BatchRelaxedRepair::new(&self.repair, problems),

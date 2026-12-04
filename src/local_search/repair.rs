@@ -178,6 +178,11 @@ pub struct RelaxedMddRepair {
     /// How the refinement splits nodes (see [`SplitHeuristic`]); [`SplitHeuristic::ThenMerge`]
     /// unless [`with_split`](Self::with_split) says otherwise.
     pub split: SplitHeuristic,
+    /// The order of the layers: [`OrderingHeuristic::MinDomMaxLinked`] unless
+    /// [`with_ordering`](Self::with_ordering) gives another. A [`OrderingHeuristic::Custom`]
+    /// order lists every variable of each problem (see [`check_order`](Self::check_order)); the
+    /// variables in no constraint, which have no layer, are skipped.
+    pub ordering: OrderingHeuristic,
 }
 
 impl RelaxedMddRepair {
@@ -201,6 +206,7 @@ impl RelaxedMddRepair {
             max_passes,
             limits,
             split: SplitHeuristic::ThenMerge,
+            ordering: OrderingHeuristic::MinDomMaxLinked,
         }
     }
 
@@ -210,13 +216,71 @@ impl RelaxedMddRepair {
         self
     }
 
+    /// The same repair, ordering the layers of its diagrams with `ordering`.
+    pub fn with_ordering(mut self, ordering: OrderingHeuristic) -> Self {
+        self.ordering = ordering;
+        self
+    }
+
+    /// Checks that the order of the layers suits `problem`: a [`OrderingHeuristic::Custom`] order
+    /// must list each variable of the problem exactly once (`0..number_variables`).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidArgument`] naming the first variable missing, repeated or out of
+    /// range.
+    pub fn check_order(&self, problem: &Problem) -> crate::Result<()> {
+        let OrderingHeuristic::Custom(order) = &self.ordering else {
+            return Ok(());
+        };
+        let n = problem.number_variables();
+        let mut seen = vec![false; n];
+        for &variable in order {
+            if variable >= n {
+                return Err(crate::Error::invalid_argument(format!(
+                    "the order of the relaxed MDD lists variable {variable}, but the problem has \
+                     {n} variables"
+                )));
+            }
+            if std::mem::replace(&mut seen[variable], true) {
+                return Err(crate::Error::invalid_argument(format!(
+                    "the order of the relaxed MDD lists variable {variable} twice"
+                )));
+            }
+        }
+        if let Some(missing) = seen.iter().position(|&listed| !listed) {
+            return Err(crate::Error::invalid_argument(format!(
+                "the order of the relaxed MDD does not list variable {missing} (it must list each \
+                 of the {n} variables of the problem once)"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The order of the layers of the diagram of `problem` over `constraints`: a custom order
+    /// keeps only the variables in the scope of some constraint, which have a layer.
+    fn ordering_of(&self, problem: &Problem, constraints: &[ConstraintIndex]) -> OrderingHeuristic {
+        match &self.ordering {
+            OrderingHeuristic::Custom(order) => {
+                let mut in_scope = vec![false; problem.number_variables()];
+                for &constraint in constraints {
+                    for &variable in problem[constraint].scope() {
+                        in_scope[variable.0] = true;
+                    }
+                }
+                OrderingHeuristic::Custom(order.iter().copied().filter(|&v| in_scope[v]).collect())
+            }
+            ordering => ordering.clone(),
+        }
+    }
+
     /// The relaxed MDD of `problem`.
     fn compile(&self, problem: &Arc<Problem>) -> Mdd {
         let constraints: Vec<ConstraintIndex> = problem.iter_constraints().collect();
         let mut compiler = Compiler::new(
             Arc::clone(problem),
             CompilationHeuristic {
-                ordering: OrderingHeuristic::MinDomMaxLinked,
+                ordering: self.ordering_of(problem, &constraints),
                 merge: MergeHeuristic::StateSimilarity,
                 selection: SelectHeuristic::Greedy,
                 split: self.split,
@@ -699,6 +763,70 @@ mod tests {
     /// A relaxed repair of the given width, refined to the fix point without limits.
     fn relaxed(width: usize) -> RelaxedMddRepair {
         RelaxedMddRepair::new(width, usize::MAX, CompileLimits::new())
+    }
+
+    #[test]
+    fn a_custom_order_must_list_every_variable_of_the_problem_once() {
+        let problem = clique_problem(3, 3);
+        assert!(relaxed(2).check_order(&problem).is_ok());
+        let with = |order: Vec<usize>| {
+            relaxed(2)
+                .with_ordering(OrderingHeuristic::Custom(order))
+                .check_order(&problem)
+                .map_err(|error| error.to_string())
+        };
+        assert!(with(vec![2, 0, 1]).is_ok());
+        assert!(
+            with(vec![2, 0])
+                .unwrap_err()
+                .contains("does not list variable 1")
+        );
+        assert!(
+            with(vec![2, 0, 2, 1])
+                .unwrap_err()
+                .contains("variable 2 twice")
+        );
+        assert!(with(vec![0, 1, 2, 3]).unwrap_err().contains("3 variables"));
+    }
+
+    #[test]
+    fn a_custom_order_is_the_order_of_the_layers_without_the_variables_in_no_constraint() {
+        let mut problem = Problem::default();
+        let vars = problem.add_variables(4, vec![0, 1, 2]);
+        all_different(&mut problem, vec![vars[0], vars[1], vars[3]]);
+        let repair = relaxed(2).with_ordering(OrderingHeuristic::Custom(vec![3, 2, 1, 0]));
+        let mdd = &repair.prepare(&[Arc::new(problem)])[0];
+        let layers: Vec<usize> = (0..mdd.number_layers() - 1)
+            .map(|layer| mdd.decision_at_layer(layer).0)
+            .collect();
+        assert_eq!(layers, [3, 1, 0]);
+    }
+
+    #[test]
+    fn the_order_decides_what_a_narrow_diagram_captures() {
+        // Two rows of three binary variables, exactly one 1 per row: 3 x 3 = 9 solutions. Row by
+        // row, a diagram of width 2 holds the count of the current row exactly; column by column it
+        // would need the counts of both rows (4 states), and merging them lets more paths in.
+        let mut problem = Problem::default();
+        let vars = problem.add_variables(6, vec![0, 1]);
+        for row in 0..2 {
+            crate::constraints::among(
+                &mut problem,
+                vars[3 * row..3 * row + 3].to_vec(),
+                vec![1],
+                1,
+                1,
+            );
+        }
+        let problem = Arc::new(problem);
+        let paths = |order: Vec<usize>| {
+            relaxed(2)
+                .with_ordering(OrderingHeuristic::Custom(order))
+                .prepare(&[Arc::clone(&problem)])[0]
+                .count_solutions()
+        };
+        assert_eq!(paths(vec![0, 1, 2, 3, 4, 5]), 9u32.into());
+        assert!(paths(vec![0, 3, 1, 4, 2, 5]) > 9u32.into());
     }
 
     #[test]

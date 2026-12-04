@@ -360,6 +360,7 @@ class PySearch:
             "compile_node_limit",
             "temperature",
             "split",
+            "order",
         )
         @property
         def destroy_kind(self) -> PyDestroyKind: ...
@@ -377,6 +378,8 @@ class PySearch:
         def temperature(self) -> float: ...
         @property
         def split(self) -> PySplitHeuristic: ...
+        @property
+        def order(self) -> Optional[List[int]]: ...
         def __new__(
             cls,
             destroy_kind: PyDestroyKind,
@@ -387,6 +390,7 @@ class PySearch:
             compile_node_limit: Optional[int],
             temperature: float,
             split: PySplitHeuristic,
+            order: Optional[Sequence[int]],
         ) -> "PySearch.NeuralRelaxedMdd": ...
 
 @final

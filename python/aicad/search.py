@@ -34,7 +34,7 @@ from . import _core
 from ._runtime import require_learning, set_seed
 from .learning import Checkpoint
 from .mdd import CompileLimits, _passes, _split_heuristic
-from .model import Model
+from .model import Model, Var
 
 __all__ = [
     "local_search",
@@ -374,6 +374,15 @@ class NeuralRelaxedMddSearch(_LocalSearch):
         split: How the refinement that compiles each diagram splits nodes, as the ``split`` of
             :class:`aicad.Compiler`: ``"then_merge"`` (the default), ``"most_parents"`` or
             ``"spread_states"``.
+        order: The order of the layers of each diagram: ``"auto"`` (the default, the order
+            :class:`aicad.Compiler` chooses), or a sequence of variables (or their indices) from
+            the first layer to the last. A sequence applies to every problem of the search and must
+            list each of its variables once (the variables in no constraint, which have no layer,
+            are skipped); a problem it does not suit makes :func:`aicad.local_search` raise
+            ``ValueError``. The order decides what a diagram of a given width can capture: for
+            constraints on rows of a grid, an order that finishes each row before the next keeps
+            the count of the row exactly, where an order that interleaves the rows has to merge
+            those counts away.
         compile_limits: Bounds the compilation of each diagram (:class:`aicad.CompileLimits`).
             A compilation that reaches a limit keeps the diagram built so far, still a valid
             relaxation, and the search uses it. The compilation time counts in the ``runtime``
@@ -391,6 +400,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
     compile_limits: Optional[CompileLimits] = None
     batch_size: Optional[int] = None
     split: str = "then_merge"
+    order: Union[str, Sequence[Union[Var, int]]] = "auto"
 
     name = "neural-relaxed-mdd"
 
@@ -402,6 +412,7 @@ class NeuralRelaxedMddSearch(_LocalSearch):
         _check_temperature(self.temperature)
         _passes(self.max_passes)
         _split_heuristic(self.split)
+        _search_order(self.order)
         if self.compile_limits is not None and not isinstance(self.compile_limits, CompileLimits):
             raise TypeError(
                 f"compile_limits must be a CompileLimits, got {type(self.compile_limits).__name__}"
@@ -421,7 +432,29 @@ class NeuralRelaxedMddSearch(_LocalSearch):
             compile_node_limit=None if limits is None else limits.node_limit,
             temperature=float(self.temperature),
             split=_split_heuristic(self.split),
+            order=_search_order(self.order),
         )
+
+
+def _search_order(order: Union[str, Sequence[Union[Var, int]]]) -> Optional[List[int]]:
+    """The order of the layers of a relaxed MDD, as the native search takes it: ``None`` for the
+    automatic order, the variable indices otherwise. Refuses what is not an order of distinct
+    variables; whether it suits a problem is checked when the search starts."""
+    if isinstance(order, str):
+        if order != "auto":
+            raise ValueError(f"order must be 'auto' or a sequence of variables, got {order!r}")
+        return None
+    indices = []
+    for v in order:
+        if isinstance(v, bool):
+            raise TypeError(f"order lists {v!r}, not a variable")
+        index = v.index if isinstance(v, Var) else operator.index(v)
+        if index < 0:
+            raise ValueError(f"order lists the negative index {index}")
+        indices.append(index)
+    if len(set(indices)) != len(indices):
+        raise ValueError("order lists a variable twice")
+    return indices
 
 
 Search = Union[

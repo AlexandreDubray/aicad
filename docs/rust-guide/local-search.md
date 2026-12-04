@@ -13,7 +13,9 @@ limit. The searches differ only in how they repair:
 - the **relaxed MDD** search (`NeuralRelaxedMdd`) also starts from a trained network, and repairs
   along a path of a relaxed diagram of the whole problem, sampled with the network's
   probabilities. A diagram without any path proves the problem has no solution, and one with a
-  path of exact nodes gives a solution, both before the first step.
+  path of exact nodes gives a solution, both before the first step. Its `ordering` sets the order of
+  the layers (`OrderingHeuristic::Custom` lists the variables of each problem), which decides what a
+  narrow diagram can hold.
 
 A local search finds solutions but cannot prove that there are none, except the relaxed MDD
 search when its diagram has no path: otherwise, to prove it, compile the problem. Many problems can be searched together: they are stepped as one batch. A search that is not

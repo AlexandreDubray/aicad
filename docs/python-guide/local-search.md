@@ -23,7 +23,10 @@ a limit. The searches differ only in how they repair:
   predictions of a trained network (see [](learning.md); `aicad-learning`).
 - {class}`~aicad.NeuralRelaxedMddSearch` also starts from a trained network, and repairs along a
   path of a relaxed diagram of the whole model, of at most `width` nodes per layer, sampled with
-  the network's probabilities (`aicad-learning`).
+  the network's probabilities (`aicad-learning`). Its `order` sets the order of the layers, as the
+  `order` of {class}`~aicad.Compiler`: it decides what a narrow diagram can hold, so when the
+  constraints follow a structure (one count per row of a grid, say), an order that finishes each
+  row before the next can remove far more assignments than the automatic one.
 
 A local search finds solutions but cannot prove that there are none, with one exception: the
 relaxed diagram of {class}`~aicad.NeuralRelaxedMddSearch` holds every solution, so a diagram

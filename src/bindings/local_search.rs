@@ -13,6 +13,8 @@ use crate::local_search::{BeliefPropagationSearchConfig, SearchConfig, SolveConf
 use crate::local_search::{
     NeuralPriorBpSearchConfig, NeuralPriorSearchConfig, NeuralRelaxedMddSearchConfig,
 };
+#[cfg(feature = "learning")]
+use crate::mdd::heuristics::OrderingHeuristic;
 use crate::modelling::{Problem, Solution, Status};
 
 use super::heuristics::PySplitHeuristic;
@@ -145,7 +147,8 @@ pub enum PySearch {
     },
     /// A trained network whose probabilities weight the paths of a relaxed MDD of the problem, of
     /// at most `width` nodes per layer, compiled in at most `max_passes` passes (`None`: to the
-    /// fix point), splitting nodes as `split` says, and within `compile_time_limit` seconds and
+    /// fix point), splitting nodes as `split` says, with its layers in the order of `order` (variable
+    /// indices, `None`: the automatic order), and within `compile_time_limit` seconds and
     /// `compile_node_limit` nodes; the logits are softened by `temperature`. Needs the `learning`
     /// feature to run.
     NeuralRelaxedMdd {
@@ -157,6 +160,7 @@ pub enum PySearch {
         compile_node_limit: Option<usize>,
         temperature: f64,
         split: PySplitHeuristic,
+        order: Option<Vec<usize>>,
     },
 }
 
@@ -215,6 +219,7 @@ impl TryFrom<&PySearch> for SearchConfig {
                 compile_node_limit,
                 temperature,
                 split,
+                order,
             } => {
                 if *width == 0 || *max_passes == Some(0) {
                     return Err("width and max_passes must be at least 1".to_string());
@@ -235,6 +240,10 @@ impl TryFrom<&PySearch> for SearchConfig {
                     )?,
                     temperature: *temperature,
                     split: (*split).into(),
+                    ordering: match order {
+                        None => OrderingHeuristic::MinDomMaxLinked,
+                        Some(order) => OrderingHeuristic::Custom(order.clone()),
+                    },
                 })
             }
             #[cfg(not(feature = "learning"))]
