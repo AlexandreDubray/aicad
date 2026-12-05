@@ -589,9 +589,19 @@ def test_a_compilation_does_not_hold_the_gil():
     thread = threading.Thread(target=ticker)
     thread.start()
     try:
-        ac.Compiler(all_different(16)).compile(limits=ac.CompileLimits().with_time_limit(0.5))
+        # Far too large to finish in half a second on any machine (the exact diagram takes
+        # seconds), so the compilation runs until the time limit.
+        start = time.monotonic()
+        mdd = ac.Compiler(all_different(20)).compile(limits=ac.CompileLimits().with_time_limit(0.5))
+        end = time.monotonic()
     finally:
         stop.set()
         thread.join()
-    # The other thread kept running during the half second of compilation.
-    assert len(ticks) > 10
+    assert mdd.stop_reason is ac.StopReason.TIME_LIMIT
+    # The other thread kept running during the compilation: no gap between two of its ticks comes
+    # near the half second a held GIL would leave. Gaps rather than a count of ticks, since a
+    # loaded machine can sleep much longer than the 10 ms asked for.
+    during = [t for t in ticks if start <= t <= end]
+    assert len(during) >= 3, ticks
+    gaps = [b - a for a, b in zip([start] + during, during + [end])]
+    assert max(gaps) < 0.25, gaps
