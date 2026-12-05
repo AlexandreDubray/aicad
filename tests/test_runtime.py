@@ -80,3 +80,32 @@ def test_a_data_log_starts_with_the_build_info(tmp_path):
     assert first["version"] == ac.version().version
     assert first["commit"] == ac.version().commit
     assert tuple(first["features"]) == ac.version().features
+
+
+def test_the_data_log_records_each_repair_of_a_belief_propagation_search(tmp_path):
+    import json
+
+    import aicad.diagnostics as diag
+
+    # Three variables on two values, all different: no solution, so every iteration runs.
+    model = ac.Model()
+    x = model.int_vars(3, domain=range(2))
+    model.add(ac.all_different(x))
+    path = tmp_path / "repair.jsonl"
+    diag.enable_data_log(path)
+    try:
+        search = ac.BeliefPropagationSearch(destroy_fraction=0.5)
+        ac.local_search(model, search, ac.Limits(iterations=4), seed=0)
+    finally:
+        diag.disable_data_log()
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    repairs = [line for line in lines if line["event"] == "bp_repair"]
+    # One line per iteration of the lone problem, each about the variables freed that time.
+    assert len(repairs) == 4
+    for r in repairs:
+        assert len(r["assignment"]) == 3
+        assert len(r["free"]) >= 1
+        assert len(r["prior"]) == len(r["marginals"]) == len(r["chosen"]) == len(r["free"])
+        for marginal, value in zip(r["marginals"], r["chosen"]):
+            assert len(marginal) == 2 and abs(sum(marginal) - 1.0) < 1e-3
+            assert value in (0, 1)

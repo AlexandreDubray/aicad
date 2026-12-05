@@ -43,6 +43,14 @@
 //!   `samples_non_finite_loss`, `grad_max_abs`, and for the first bad sample (`constraints_sample`)
 //!   the `constraints` whose computation went non-finite; with `injection`, `residual_max_abs`.
 //!   Numbers that may be non-finite are written as strings.
+//! - `bp_repair` (`local_search::repair`, the repair of the belief-propagation searches): one line
+//!   per repaired row and iteration. `free` lists the variables the destroy freed; `prior` and
+//!   `marginals` give, for each of them in that order, the probability of each value (indexed by
+//!   raw value) before and after belief propagation, rounded to 4 decimals; `assignment` is the whole
+//!   assignment before the repair, and `chosen` the values taken for the freed variables. The line
+//!   says neither which problem nor which iteration it belongs to: rows of a batch are repaired in
+//!   parallel, in no fixed order. To follow one problem, search it alone (a batch of one), so that
+//!   the lines of the log are its iterations in order.
 //!
 //! Nothing is recorded unless the caller opens a sink: training, solving and compiling never
 //! start one themselves. A script that wants the timings of a training run calls

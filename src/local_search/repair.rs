@@ -608,6 +608,21 @@ impl MddRepair {
             };
             next[v] = chosen as isize;
         }
+        // The distributions of the freed variables before and after belief propagation, rounded to
+        // 4 decimals to keep the log small (see the `bp_repair` event in `crate::diagnostics`).
+        let of_free = |rows: &[Vec<f64>]| -> Vec<Vec<f64>> {
+            free.iter()
+                .map(|&v| rows[v].iter().map(|&p| (p * 1e4).round() / 1e4).collect())
+                .collect()
+        };
+        crate::diagnostics::data_log!(
+            "bp_repair",
+            free = free,
+            prior = of_free(&probs),
+            marginals = of_free(&marginals),
+            assignment = current,
+            chosen = free.iter().map(|&v| next[v]).collect::<Vec<isize>>(),
+        );
         next
     }
 }
