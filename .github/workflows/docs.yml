@@ -56,15 +56,6 @@ jobs:
           cp -r target/doc site/rust-api
           touch site/.nojekyll
 
-      # The benchmark timeline, on /bench/. Its data and the script that turns it into a page both
-      # live in the aicad-benchs repository (bench.yml adds a snapshot there for every commit).
-      - uses: actions/checkout@v4
-        with:
-          repository: AlexandreDubray/aicad-benchs
-          path: aicad-benchs
-      - name: Build the benchmark page
-        run: python3 aicad-benchs/tools/build_site.py --data aicad-benchs/data --out site/bench --repo ${{ github.repository }}
-
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
