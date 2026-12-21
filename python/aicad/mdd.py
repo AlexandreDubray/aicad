@@ -16,7 +16,7 @@ import enum
 import math
 import operator
 from dataclasses import dataclass
-from typing import Any, List, Optional, Sequence, Union
+from typing import Any, List, Optional, Sequence, Tuple, Union
 
 from . import _core
 from .errors import ModelError
@@ -393,6 +393,70 @@ class MDD:
         return [
             self._assignment(self._native.get_solution(True)) for _ in range(operator.index(n))
         ]
+
+    # --- optimisation --- #
+
+    def _sign(self) -> int:
+        """1 if the model minimises its objective, -1 if it maximises it."""
+        objective = self._model._objective
+        if objective is None:
+            raise ModelError("the model has no objective: see Model.minimize")
+        return objective[1]
+
+    @property
+    def bound(self) -> Optional[int]:
+        """The bound on the objective: the diagram keeps the solutions at least as good. The value
+        of the best solution found by the compilation (:meth:`best_solution`), or one given with
+        :meth:`set_bound`; ``None`` before either. Fails on a frozen diagram.
+
+        The bound is "at least as good", not "better": once an exact diagram is compiled, it
+        holds exactly the optimal solutions.
+
+        >>> import aicad as ac
+        >>> m = ac.Model()
+        >>> x = m.int_vars(5, domain=range(1, 4))
+        >>> m.add(ac.not_equal(x[i], x[(i + 1) % 5]) for i in range(5))
+        >>> m.minimize(sum(x))
+        >>> mdd = ac.Compiler(m).compile()
+        >>> mdd.bound, mdd.is_optimal, mdd.count()
+        (9, True, 10)
+        """
+        sign = self._sign()
+        bound = self._native.bound()
+        return None if bound is None else sign * bound
+
+    def set_bound(self, bound: int) -> None:
+        """Tightens the bound on the objective to ``bound`` if it is better than the current one,
+        and removes the paths it rules out. The bound never gets worse: what a tighter bound
+        removed cannot come back. Use it to share a bound found elsewhere. If no solution is that
+        good, the diagram becomes unsatisfiable."""
+        self._native.set_bound(self._sign() * operator.index(bound))
+
+    @property
+    def dual_bound(self) -> Optional[int]:
+        """A bound that no solution beats: the value of the best path of the diagram, whether it is
+        a solution or not (a lower bound when minimising, an upper bound when maximising).
+        ``None`` if the model is unsatisfiable."""
+        sign = self._sign()
+        bound = self._native.dual_bound()
+        return None if bound is None else sign * bound
+
+    def best_solution(self) -> Optional[Tuple[int, List[int]]]:
+        """The best solution found by the compilation, as its value and one value per variable
+        of the model, or ``None``."""
+        sign = self._sign()
+        found = self._native.best_solution()
+        if found is None:
+            return None
+        value, assignment = found
+        return sign * value, list(assignment)
+
+    @property
+    def is_optimal(self) -> bool:
+        """Whether :meth:`best_solution` is proved optimal: its value is the :attr:`dual_bound`.
+        Always the case once an exact diagram is compiled."""
+        self._sign()
+        return bool(self._native.is_optimal())
 
     def _assignment(self, found: Any) -> List[int]:
         """The assignment of the model for a path given as ``(values, variable indices)``."""

@@ -147,8 +147,9 @@ impl PyCompiler {
         };
 
         // Building the diagram of width one is a single propagation over a diagram of one node
-        // per layer: short, so it is not interruptible. The refinement is.
-        let mut compiler = Compiler::new(
+        // per layer: short, so it is not interruptible. The refinement is. The objective of the
+        // problem, if any, is compiled with the constraints.
+        let mut compiler = Compiler::with_objective(
             Arc::clone(&self.problem),
             CompilationHeuristic {
                 ordering,
@@ -225,6 +226,16 @@ pub struct PyMdd {
 }
 
 impl PyMdd {
+    /// The compilation, or the error to raise on a frozen diagram, which does not keep it.
+    fn compiler(&self) -> PyResult<&Compiler> {
+        match &self.held {
+            Held::Compiling(compiler) => Ok(compiler),
+            _ => Err(PyRuntimeError::new_err(
+                "this diagram is frozen: it was released from its compiler and keeps no bound",
+            )),
+        }
+    }
+
     fn mdd(&self) -> &Mdd {
         match &self.held {
             Held::Compiling(compiler) => compiler.mdd(),
@@ -284,6 +295,42 @@ impl PyMdd {
     /// Whether no node is relaxed: the paths are then exactly the solutions.
     fn is_exact(&self) -> bool {
         self.mdd().is_exact()
+    }
+
+    // --- OPTIMISATION --- //
+
+    /// The bound on the objective: the diagram keeps the solutions of cost at most this. `None`
+    /// without an objective or before a solution is found.
+    fn bound(&self) -> PyResult<Option<isize>> {
+        Ok(self.compiler()?.bound())
+    }
+
+    /// Lowers the bound to `bound` if it is lower, and removes what it rules out. Fails without
+    /// an objective.
+    fn set_bound(&mut self, bound: isize) -> PyResult<()> {
+        if !self.compiler()?.has_objective() {
+            return Err(PyValueError::new_err("the problem has no objective"));
+        }
+        match &mut self.held {
+            Held::Compiling(compiler) => compiler.set_bound(bound),
+            _ => unreachable!("checked by `compiler`"),
+        }
+        Ok(())
+    }
+
+    /// A lower bound on the objective of every solution: the cost of the cheapest path.
+    fn dual_bound(&self) -> PyResult<Option<isize>> {
+        Ok(self.compiler()?.dual_bound())
+    }
+
+    /// The best solution found, as its cost and one value per variable of the problem.
+    fn best_solution(&self) -> PyResult<Option<(isize, Vec<isize>)>> {
+        Ok(self.compiler()?.best_solution().cloned())
+    }
+
+    /// Whether the best solution found is proved optimal.
+    fn is_optimal(&self) -> PyResult<bool> {
+        Ok(self.compiler()?.is_optimal())
     }
 
     /// Takes the diagram out of its compilation: the constraints, their properties and the

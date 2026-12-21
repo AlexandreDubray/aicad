@@ -133,6 +133,7 @@
 //! | [`Gcc`] | one interval per bounded value, capped at its lower bound when its upper bound cannot bind | per value | a bound is out of its interval (bounds only) | every interval is a point |
 //! | [`Regular`] | bitset of automaton states | union | no state of the parent leads into the child | at most one state |
 //! | [`Table`] | sorted set of nodes of the reduced MDD of the tuples | union | no node of the parent leads into a node of the child | at most one node |
+//! | [`ObjectiveBound`] | the cheapest partial cost of the objective | smallest | even the cheapest path through the edge exceeds the bound | always (it does not tell nodes apart, see [`Propagator::SHAPES_NODES`]) |
 //! | [`Disjunctive`] | the two sets of [`AllDifferent`], plus the earliest completion time (top-down) or the latest start time (bottom-up), each as a best and a worst case | as [`AllDifferent`]; smallest best case, largest worst case (reversed bottom-up) | the job is placed already, a job cannot be placed anywhere, or it cannot end in its window | the sets are equal and each time has one case |
 //!
 //! "Bounds only" means that a count that is inside the interval but not reachable is not
@@ -302,6 +303,7 @@ mod builders;
 pub mod disjunctive;
 pub mod gcc;
 pub mod not_equals;
+pub mod objective;
 pub mod propagator;
 pub mod regular;
 pub mod sum;
@@ -317,6 +319,7 @@ pub use at_least::{AtLeast, AtLeastProperty};
 pub use disjunctive::{Disjunctive, DisjunctiveProperty, DisjunctiveSymbol, SetupTimes};
 pub use gcc::{Gcc, GccProperty};
 pub use not_equals::{NotEquals, NotEqualsProperty, NotEqualsSymbol};
+pub use objective::{ObjectiveBound, ObjectiveProperty};
 pub use regular::{Regular, RegularProperty};
 pub use sum::{Sum, SumProperty};
 pub use table::{Table, TableProperty};
@@ -371,7 +374,7 @@ pub use builders::*;
 /// closed (see [`ConstraintShapeKey`]), and this keeps their property machinery an internal
 /// contract that the compiler can rely on.
 pub(crate) mod sealed {
-    /// Implemented for the nine constraints of the crate and for their nine property types.
+    /// Implemented for the constraints of the crate and for their property types.
     pub trait Sealed {}
 }
 
@@ -381,6 +384,7 @@ impl sealed::Sealed for AtLeast {}
 impl sealed::Sealed for Disjunctive {}
 impl sealed::Sealed for Gcc {}
 impl sealed::Sealed for NotEquals {}
+impl sealed::Sealed for ObjectiveBound {}
 impl sealed::Sealed for Regular {}
 impl sealed::Sealed for Sum {}
 impl sealed::Sealed for Table {}
@@ -391,6 +395,7 @@ impl sealed::Sealed for at_least::AtLeastProperty {}
 impl sealed::Sealed for disjunctive::DisjunctiveProperty {}
 impl sealed::Sealed for gcc::GccProperty {}
 impl sealed::Sealed for not_equals::NotEqualsProperty {}
+impl sealed::Sealed for objective::ObjectiveProperty {}
 impl sealed::Sealed for regular::RegularProperty {}
 impl sealed::Sealed for sum::SumProperty {}
 impl sealed::Sealed for table::TableProperty {}

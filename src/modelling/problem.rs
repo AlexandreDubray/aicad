@@ -32,6 +32,8 @@ pub struct Problem {
     /// The candidate units of the unit destroy operator, built on first use. Everything that can
     /// change them takes `&mut self` and empties this cell, see [`Problem::forget_units`].
     unit_candidates: OnceLock<Vec<Vec<usize>>>,
+    /// The objective to minimise, if the problem is an optimisation problem.
+    objective: Option<Objective>,
 }
 
 impl Problem {
@@ -152,6 +154,31 @@ impl Problem {
     /// Drops what is computed from the variables, constraints and units: they are about to change.
     fn forget_units(&mut self) {
         self.unit_candidates.take();
+    }
+
+    /// Makes the problem an optimisation problem: `objective` is to be minimised (see
+    /// [`Objective`]). Replaces the objective set before, if any.
+    ///
+    /// # Panics
+    ///
+    /// If the objective does not fit the problem (see [`Objective::check`]).
+    pub fn set_objective(&mut self, objective: Objective) {
+        if let Err(message) = objective.check(self) {
+            panic!("{message}");
+        }
+        self.objective = Some(objective);
+    }
+
+    /// The objective to minimise, or `None` if the problem is a satisfaction problem.
+    pub fn objective(&self) -> Option<&Objective> {
+        self.objective.as_ref()
+    }
+
+    /// The value of the objective on `assignment` (one value per variable, indexed by variable),
+    /// or `None` if the problem has no objective. Whether `assignment` is a solution is not
+    /// checked.
+    pub fn objective_value(&self, assignment: &[isize]) -> Option<isize> {
+        self.objective.as_ref().map(|o| o.value(assignment))
     }
 
     /// Returns the number of variables in the problem
@@ -389,6 +416,24 @@ mod tests {
         let mut problem = Problem::default();
         problem.add_variables(2, vec![0, 1]);
         equal(&mut problem, VariableIndex(1), 5);
+    }
+
+    #[test]
+    fn a_satisfaction_problem_has_no_objective_value() {
+        let mut problem = Problem::default();
+        problem.add_variable(vec![0, 1]);
+        assert!(problem.objective().is_none());
+        assert_eq!(problem.objective_value(&[1]), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "no entry for the value 1")]
+    fn an_objective_that_does_not_fit_the_problem_is_refused() {
+        let mut problem = Problem::default();
+        let x = problem.add_variable(vec![0, 1]);
+        let mut objective = Objective::new(0);
+        objective.add_table(x, [(0, 3)]);
+        problem.set_objective(objective);
     }
 
     #[test]

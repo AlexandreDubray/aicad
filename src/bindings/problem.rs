@@ -214,6 +214,41 @@ impl PyProblem {
         self.inner.is_solution(&solution)
     }
 
+    /// Makes the problem an optimisation problem: minimise `constant` plus, for each
+    /// `(variable, weight)` of `linear`, `weight` times the variable, plus, for each
+    /// `(variable, costs)` of `tables`, the cost of its value in `costs` (pairs `(value, cost)`,
+    /// one for each value of its domain).
+    fn set_objective(
+        &mut self,
+        constant: isize,
+        linear: Vec<(usize, isize)>,
+        tables: Vec<(usize, Vec<(isize, isize)>)>,
+    ) -> PyResult<()> {
+        let mut objective = Objective::new(constant);
+        for (variable, weight) in linear {
+            objective.add_linear(VariableIndex(variable), weight);
+        }
+        for (variable, costs) in tables {
+            objective.add_table(VariableIndex(variable), costs);
+        }
+        let problem = self.mutate()?;
+        objective.check(problem).map_err(PyValueError::new_err)?;
+        problem.set_objective(objective);
+        Ok(())
+    }
+
+    /// The value of the objective on `solution`, `None` without an objective.
+    fn objective_value(&self, solution: Vec<isize>) -> PyResult<Option<isize>> {
+        if solution.len() != self.inner.number_variables() {
+            return Err(PyValueError::new_err(format!(
+                "assignment has {} values for {} variables",
+                solution.len(),
+                self.inner.number_variables()
+            )));
+        }
+        Ok(self.inner.objective_value(&solution))
+    }
+
     fn is_constraint_satisfied(&self, constraint: usize, solution: Vec<isize>) -> PyResult<bool> {
         if constraint >= self.inner.number_constraints() {
             return Err(PyIndexError::new_err(format!(

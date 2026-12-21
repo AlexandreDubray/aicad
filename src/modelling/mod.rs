@@ -52,12 +52,14 @@
 #![warn(clippy::missing_docs_in_private_items)]
 
 pub(crate) mod constraint;
+pub(crate) mod objective;
 pub(crate) mod problem;
 pub(crate) mod solution;
 pub(crate) mod variable;
 
 #[doc(no_inline)]
 pub use constraint::{Constraint, ConstraintShapeKey, SetupRelaxation};
+pub use objective::Objective;
 pub use problem::Problem;
 pub use solution::{Solution, Status};
 pub use variable::Variable;

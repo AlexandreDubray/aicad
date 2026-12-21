@@ -605,3 +605,61 @@ def test_a_compilation_does_not_hold_the_gil():
     assert len(during) >= 3, ticks
     gaps = [b - a for a, b in zip([start] + during, during + [end])]
     assert max(gaps) < 0.25, gaps
+
+
+# --- optimisation --- #
+
+
+def coloured_cycle(sense="minimize"):
+    """The colours 1 to 3 of a cycle of 5 nodes; their sum is the objective."""
+    m = ac.Model()
+    x = m.int_vars(5, domain=range(1, 4))
+    m.add(ac.not_equal(x[i], x[(i + 1) % 5]) for i in range(5))
+    getattr(m, sense)(sum(x))
+    return m
+
+
+def test_an_exact_diagram_holds_exactly_the_optimal_solutions():
+    m = coloured_cycle()
+    mdd = ac.Compiler(m).compile()
+    optimal = [s for s in solutions(m) if m.objective_value(s) == 9]
+    assert (mdd.bound, mdd.dual_bound, mdd.is_optimal) == (9, 9, True)
+    assert mdd.count() == len(optimal) == 10
+    value, best = mdd.best_solution()
+    assert value == 9 and best in optimal
+
+
+def test_maximising_gives_values_in_the_sense_of_the_model():
+    mdd = ac.Compiler(coloured_cycle("maximize")).compile()
+    assert (mdd.bound, mdd.dual_bound, mdd.is_optimal) == (11, 11, True)
+    assert mdd.best_solution()[0] == 11
+
+
+def test_a_relaxed_diagram_bounds_the_optimum():
+    m = coloured_cycle()
+    for width in (1, 2, 4):
+        mdd = ac.Compiler(m).compile(width=width)
+        assert mdd.dual_bound <= 9
+        assert mdd.bound is None or mdd.bound >= 9
+
+
+def test_set_bound_only_tightens_and_can_empty_the_diagram():
+    m = coloured_cycle()
+    mdd = ac.Compiler(m).compile(width=1)
+    mdd.set_bound(10)
+    assert mdd.bound == 10
+    mdd.set_bound(12)
+    assert mdd.bound == 10
+    mdd.refine()
+    assert mdd.bound == 9 and mdd.is_optimal
+    mdd.set_bound(8)
+    assert mdd.is_unsat
+
+
+def test_the_bound_needs_an_objective_and_a_diagram_that_is_not_frozen():
+    mdd = ac.Compiler(chain_not_equal()).compile()
+    with pytest.raises(ac.ModelError):
+        mdd.bound
+    frozen = ac.Compiler(coloured_cycle()).compile().freeze()
+    with pytest.raises(RuntimeError):
+        frozen.bound

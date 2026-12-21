@@ -544,7 +544,14 @@ impl<C: Propagator> Group<C> {
                     .collect()
             })
             .collect();
-        let symbols = Self::symbol_tables(&propagators, &scope, layer_values);
+        // The variable of each layer, for the constraints whose symbols depend on it.
+        let mut order = vec![VariableIndex(usize::MAX); number_layers];
+        for (variable, &layer) in layer_of.iter().enumerate() {
+            if layer < number_layers {
+                order[layer] = VariableIndex(variable);
+            }
+        }
+        let symbols = Self::symbol_tables(&propagators, &scope, layer_values, &order);
         let down = Columns::new(&propagators, Down, &stored, layer_of, share);
         let up = Columns::new(&propagators, Up, &stored, layer_of, share);
         let layout = Layout {
@@ -646,12 +653,13 @@ impl<C: Propagator> Group<C> {
         (entry, exit)
     }
 
-    /// Per layer, the symbols of the values of the layer's variable (`layer_values`) for the
-    /// members of `scope` there.
+    /// Per layer, the symbols of the values of the layer's variable (`order`, with its values in
+    /// `layer_values`) for the members of `scope` there.
     pub(super) fn symbol_tables(
         propagators: &[C],
         scope: &[Vec<u32>],
         layer_values: &[Vec<isize>],
+        order: &[VariableIndex],
     ) -> Vec<Symbols<C::Symbol>> {
         scope
             .iter()
@@ -662,9 +670,9 @@ impl<C: Propagator> Group<C> {
                     table: members
                         .iter()
                         .flat_map(|&member| {
-                            values
-                                .iter()
-                                .map(move |&value| propagators[member as usize].symbol(value))
+                            values.iter().map(move |&value| {
+                                propagators[member as usize].symbol_at(order[layer], value)
+                            })
                         })
                         .collect(),
                     domain: values.len(),
@@ -960,14 +968,22 @@ impl<C: Propagator> Group<C> {
 
     /// Feeds the properties `collapse` compares, the live ones of `layer`, of the node at
     /// `position` into `state`.
+    /// Nothing for a kind that does not tell nodes apart ([`Propagator::SHAPES_NODES`]).
     pub(super) fn hash_node<H: Hasher>(&self, layer: usize, position: usize, state: &mut H) {
+        if !C::SHAPES_NODES {
+            return;
+        }
         let (down, up) = (self.width_down(layer), self.width_up(layer));
         self.top_down[layer][position * down..(position + 1) * down].hash(state);
         self.bottom_up[layer][position * up..(position + 1) * up].hash(state);
     }
 
     /// True if the nodes at positions `a` and `b` of `layer` have equal live properties.
+    /// Always true for a kind that does not tell nodes apart ([`Propagator::SHAPES_NODES`]).
     pub(super) fn same_nodes(&self, layer: usize, a: usize, b: usize) -> bool {
+        if !C::SHAPES_NODES {
+            return true;
+        }
         let (down, up) = (self.width_down(layer), self.width_up(layer));
         self.top_down[layer][a * down..(a + 1) * down]
             == self.top_down[layer][b * down..(b + 1) * down]
@@ -1035,12 +1051,20 @@ impl<C: Propagator> Group<C> {
     }
 
     /// Feeds into `state` the properties [`Group::through_edge`] wrote into the scratch row.
+    /// Nothing for a kind that does not tell nodes apart ([`Propagator::SHAPES_NODES`]).
     pub(super) fn hash_scratch<H: Hasher>(&self, layer: usize, state: &mut H) {
+        if !C::SHAPES_NODES {
+            return;
+        }
         self.scratch[..self.width_down(layer)].hash(state);
     }
 
     /// True if the two scratch rows agree on the live members of `layer`.
+    /// Always true for a kind that does not tell nodes apart ([`Propagator::SHAPES_NODES`]).
     pub(super) fn scratches_agree(&self, layer: usize) -> bool {
+        if !C::SHAPES_NODES {
+            return true;
+        }
         let width = self.width_down(layer);
         self.scratch[..width] == self.split_scratch[..width]
     }

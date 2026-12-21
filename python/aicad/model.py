@@ -40,6 +40,8 @@ from .errors import ModelError
 __all__ = [
     "Model",
     "Var",
+    "LinearExpr",
+    "cost",
     "Constraint",
     "all_different",
     "not_equal",
@@ -84,6 +86,168 @@ class Var:
 
     def __setstate__(self, state: Tuple[int, int]) -> None:
         self.index, self._owner = state
+
+    # Arithmetic builds a LinearExpr, for the objective (see Model.minimize).
+
+    def _expr(self) -> "LinearExpr":
+        return LinearExpr({self: 1})
+
+    def __add__(self, other: Any) -> "LinearExpr":
+        return self._expr() + other
+
+    def __radd__(self, other: Any) -> "LinearExpr":
+        return self._expr() + other
+
+    def __sub__(self, other: Any) -> "LinearExpr":
+        return self._expr() - other
+
+    def __rsub__(self, other: Any) -> "LinearExpr":
+        return other - self._expr()
+
+    def __neg__(self) -> "LinearExpr":
+        return -self._expr()
+
+    def __mul__(self, other: Any) -> "LinearExpr":
+        return self._expr() * other
+
+    def __rmul__(self, other: Any) -> "LinearExpr":
+        return self._expr() * other
+
+
+# --------------------------------------------------------------------------------------------
+# Objective expressions
+# --------------------------------------------------------------------------------------------
+
+
+class LinearExpr:
+    """A separable expression: a constant plus one cost per variable, built with ``+``, ``-``,
+    ``*`` by an integer, and :func:`cost`. The objective of :meth:`Model.minimize`.
+
+    The cost of a variable is linear (``3 * x``), a table of one cost per value
+    (``cost(x, {0: 5, 1: 2})``), or the sum of both. ``sum()`` works on variables and expressions.
+
+    >>> import aicad as ac
+    >>> m = ac.Model()
+    >>> x = m.int_vars(3, domain=range(3))
+    >>> obj = sum(w * v for w, v in zip([1, 2, 3], x)) + 5
+    >>> obj.value([2, 1, 0])
+    9
+    """
+
+    __slots__ = ("_linear", "_tables", "_constant")
+
+    def __init__(
+        self,
+        linear: Optional[Mapping[Var, int]] = None,
+        tables: Optional[Mapping[Var, Mapping[int, int]]] = None,
+        constant: int = 0,
+    ) -> None:
+        self._linear: Dict[Var, int] = dict(linear or {})
+        self._tables: Dict[Var, Dict[int, int]] = {v: dict(t) for v, t in (tables or {}).items()}
+        self._constant = constant
+
+    @staticmethod
+    def _of(value: Any) -> Optional["LinearExpr"]:
+        """``value`` as an expression, or ``None`` if it is not one."""
+        if isinstance(value, LinearExpr):
+            return value
+        if isinstance(value, Var):
+            return value._expr()
+        try:
+            return LinearExpr(constant=operator.index(value))
+        except TypeError:
+            return None
+
+    def __add__(self, other: Any) -> "LinearExpr":
+        right = LinearExpr._of(other)
+        if right is None:
+            return NotImplemented
+        result = LinearExpr(self._linear, self._tables, self._constant + right._constant)
+        for v, w in right._linear.items():
+            result._linear[v] = result._linear.get(v, 0) + w
+        for v, table in right._tables.items():
+            mine = result._tables.setdefault(v, {})
+            for value, c in table.items():
+                mine[value] = mine.get(value, 0) + c
+        return result
+
+    def __radd__(self, other: Any) -> "LinearExpr":
+        return self + other
+
+    def __neg__(self) -> "LinearExpr":
+        return self * -1
+
+    def __sub__(self, other: Any) -> "LinearExpr":
+        right = LinearExpr._of(other)
+        if right is None:
+            return NotImplemented
+        return self + (-right)
+
+    def __rsub__(self, other: Any) -> "LinearExpr":
+        left = LinearExpr._of(other)
+        if left is None:
+            return NotImplemented
+        return left + (-self)
+
+    def __mul__(self, other: Any) -> "LinearExpr":
+        if isinstance(other, (Var, LinearExpr)):
+            raise TypeError(
+                "an objective is a sum of costs of one variable each: variables cannot be multiplied"
+            )
+        try:
+            k = operator.index(other)
+        except TypeError:
+            return NotImplemented
+        return LinearExpr(
+            {v: k * w for v, w in self._linear.items()},
+            {v: {value: k * c for value, c in t.items()} for v, t in self._tables.items()},
+            k * self._constant,
+        )
+
+    def __rmul__(self, other: Any) -> "LinearExpr":
+        return self * other
+
+    @property
+    def variables(self) -> List[Var]:
+        """The variables with a cost, in the order of the model."""
+        return sorted(set(self._linear) | set(self._tables), key=lambda v: v.index)
+
+    @property
+    def constant(self) -> int:
+        return self._constant
+
+    def value(self, assignment: Sequence[int]) -> int:
+        """The value of the expression for ``assignment``, one value per variable of the model."""
+        total = self._constant
+        for v, w in self._linear.items():
+            total += w * assignment[v.index]
+        for v, table in self._tables.items():
+            value = assignment[v.index]
+            if value not in table:
+                raise ModelError(f"the cost of {v} has no entry for the value {value}")
+            total += table[value]
+        return total
+
+    def __repr__(self) -> str:
+        terms = [f"{w}*{v}" for v, w in self._linear.items()]
+        terms += [f"cost({v}, {t})" for v, t in self._tables.items()]
+        return " + ".join(terms + [str(self._constant)])
+
+
+def cost(var: Var, costs: Mapping[int, int]) -> LinearExpr:
+    """The cost ``costs[value]`` of the value taken by ``var``: a term of an objective that is
+    not linear. ``costs`` must give a cost for every value of the domain of ``var``.
+
+    >>> import aicad as ac
+    >>> m = ac.Model()
+    >>> x = m.int_var(range(3))
+    >>> ac.cost(x, {0: 4, 1: 0, 2: 9}).value([1])
+    0
+    """
+    if not isinstance(var, Var):
+        raise ModelError(f"cost: expected a variable created by a Model, got {var!r}")
+    table = {operator.index(value): operator.index(c) for value, c in costs.items()}
+    return LinearExpr(tables={var: table})
 
 
 # --------------------------------------------------------------------------------------------
@@ -564,6 +728,8 @@ class Model:
         # the native problem.
         self._ops: List[Tuple[Any, ...]] = []
         self._constraints: List[Constraint] = []
+        # The objective in its minimised form, and 1 to minimise or -1 to maximise.
+        self._objective: Optional[Tuple[LinearExpr, int]] = None
         self._native: Optional[Any] = None
 
     # --- variables --- #
@@ -660,6 +826,55 @@ class Model:
                 self._domains[c.x.index] = (c.value,)
         self._native = None
 
+    # --- objective --- #
+
+    def minimize(self, objective: Union[LinearExpr, Var, int]) -> None:
+        """Makes the model an optimisation problem: minimise ``objective``, a separable expression
+        (see :class:`LinearExpr`). Replaces the objective set before, if any.
+
+        A compiled diagram then keeps a bound on it and the best solution it finds: see
+        :attr:`MDD.bound`.
+
+        >>> import aicad as ac
+        >>> m = ac.Model()
+        >>> x = m.int_vars(3, domain=range(1, 4))
+        >>> m.add(ac.all_different(x))
+        >>> m.minimize(sum(w * v for w, v in zip([3, 2, 1], x)))
+        >>> m.objective_value([1, 2, 3])
+        10
+        """
+        self._set_objective(objective, 1, "minimize")
+
+    def maximize(self, objective: Union[LinearExpr, Var, int]) -> None:
+        """Makes the model an optimisation problem: maximise ``objective`` (see :meth:`minimize`)."""
+        self._set_objective(objective, -1, "maximize")
+
+    @property
+    def has_objective(self) -> bool:
+        """Whether the model has an objective."""
+        return self._objective is not None
+
+    def objective_value(self, assignment: Sequence[int]) -> Optional[int]:
+        """The value of the objective for ``assignment`` (one value per variable), or ``None``
+        without an objective. Whether it satisfies the constraints is not checked."""
+        if self._objective is None:
+            return None
+        expr, sign = self._objective
+        return sign * expr.value(self._assignment(assignment))
+
+    def _set_objective(self, objective: Any, sign: int, what: str) -> None:
+        expr = LinearExpr._of(objective)
+        if expr is None:
+            raise ModelError(f"{what}: expected an expression of the variables, got {objective!r}")
+        for v in expr.variables:
+            self._own(v)
+        for v, table in expr._tables.items():
+            missing = [value for value in self._domains[v.index] if value not in table]
+            if missing:
+                raise ModelError(f"{what}: the cost of {v} has no entry for the value {missing[0]}")
+        self._objective = (expr * sign, sign)
+        self._native = None
+
     # --- inspection --- #
 
     @property
@@ -721,6 +936,7 @@ class Model:
         other._created = list(self._created)
         other._ops = list(self._ops)
         other._constraints = list(self._constraints)
+        other._objective = self._objective
         return other
 
     def __getstate__(self) -> Dict[str, Any]:
@@ -761,5 +977,12 @@ class Model:
                     native.add_destroy_unit(list(op[1]))
                 else:  # "position"
                     native.set_variable_position(op[1], list(op[2]))
+            if self._objective is not None:
+                expr = self._objective[0]
+                native.set_objective(
+                    expr.constant,
+                    [(v.index, w) for v, w in expr._linear.items()],
+                    [(v.index, list(t.items())) for v, t in expr._tables.items()],
+                )
             self._native = native
         return self._native

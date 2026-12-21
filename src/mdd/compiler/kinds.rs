@@ -23,6 +23,7 @@ macro_rules! for_each_kind {
             Disjunctive,
             Gcc,
             NotEquals,
+            ObjectiveBound,
             Regular,
             Sum,
             Table,

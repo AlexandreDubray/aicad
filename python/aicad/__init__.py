@@ -38,6 +38,7 @@ from .errors import AicadError, CheckpointError, FeatureUnavailableError, ModelE
 from .mdd import MDD, CompileLimits, Compiler, StopReason
 from .model import (
     Constraint,
+    LinearExpr,
     Model,
     Var,
     all_different,
@@ -50,6 +51,7 @@ from .model import (
     sum_equals,
     table,
     disjunctive,
+    cost,
 )
 from .search import (
     BeliefPropagationSearch,
@@ -81,6 +83,8 @@ __all__ = [
     "regular",
     "table",
     "disjunctive",
+    "LinearExpr",
+    "cost",
     # compiling
     "Compiler",
     "CompileLimits",

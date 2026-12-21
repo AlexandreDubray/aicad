@@ -1734,6 +1734,10 @@ fn every_kind_of_constraint_has_its_own_number() {
         .iter_constraints()
         .map(|c| super::kind_number(problem[c].as_ref()).expect("a known kind"))
         .collect();
+    // The objective is no constraint of the problem: the compiler adds it.
+    let mut objective = Objective::new(0);
+    objective.add_linear(x[0], 1);
+    numbers.push(super::kind_number(&ObjectiveBound::new(&objective)).expect("a known kind"));
     numbers.sort_unstable();
     assert_eq!(numbers, (0..super::NUMBER_KINDS).collect::<Vec<_>>());
 }

@@ -280,6 +280,58 @@
 //! diagram. Compaction keeps the order of nodes and edges, so the compiled diagram does not
 //! depend on when it runs.
 //!
+//! ## Optimisation
+//!
+//! [`Compiler::with_objective`] compiles the separable objective $f(x) = k + \sum_i c_i(x_i)$ of a
+//! problem (see [`Objective`]) with its constraints, as one more constraint, $f(x) \le B$
+//! ([`ObjectiveBound`]). Its property is the cheapest partial cost of the paths that reach a node
+//! ($g^\downarrow$) or leave it ($g^\uparrow$), and an edge $u \to v$ of cost $c$ is removed when
+//! $k + g^\downarrow(u) + c + g^\uparrow(v) > B$. Merging keeps the smaller cost, which is exactly
+//! the cheapest cost of the union of the paths, so the property loses nothing in a merge: it
+//! does not tell nodes apart ([`Propagator::SHAPES_NODES`]), and the diagram has the nodes it
+//! would have without the objective, with fewer edges.
+//!
+//! **The bound.** $B$ starts unknown (`None`: nothing is filtered). Once per sweep of `refine`,
+//! and after its final `settle`, `improve_bound` computes in one pass over the edges the
+//! cheapest path of the diagram and the cheapest path of exact nodes (an exact node's parents are
+//! exact, so the second stays inside exact nodes), from the edges rather than the properties,
+//! which the incremental updates can leave out of date. Each one that satisfies the compiled
+//! constraints is a solution; the best becomes the incumbent, and if it costs less than $B$, $B$
+//! becomes its cost and the diagram is settled, which filters every edge against the new bound.
+//! [`Compiler::set_bound`] lowers $B$ from outside (another solver) the same way. $B$ never goes
+//! up, since what a tighter bound removed cannot come back.
+//!
+//! $B$ is always the cost of a solution (or a bound given from outside), never below the optimum,
+//! and the filtering is sound on a relaxed diagram: for a solution $P$ of cost at most $B$ through
+//! $u \to v$, the prefix of $P$ reaches $u$ and its suffix leaves $v$, so
+//! $g^\downarrow(u) \le$ cost(prefix) and $g^\uparrow(v) \le$ cost(suffix), and the edge's test gives
+//! at most $f(P) \le B$. So no optimal solution is ever removed, and the cheapest path of any
+//! diagram is a lower bound ([`Compiler::dual_bound`]).
+//!
+//! **An exact diagram with $B$ the optimum holds exactly the optimal solutions.** Let the diagram
+//! be exact (its paths are the solutions) and settled ($g^\downarrow$, $g^\uparrow$ are the exact
+//! cheapest costs), with $B = k + $ opt, writing opt for the optimum of $\sum_i c_i$ alone. Every
+//! node $w$ is on a solution, so $g^\downarrow(w) + g^\uparrow(w) \ge$ opt. Take a path
+//! $r = v_0, e_1, v_1, \dots, e_n, v_n$ = sink of the diagram, and show by induction that
+//! $g^\downarrow(v_j) = c(e_1) + \dots + c(e_j)$:
+//!
+//! 1. $g^\downarrow(v_0) = 0$.
+//! 2. $g^\downarrow(v_j) \le g^\downarrow(v_{j-1}) + c(e_j)$: the path through $e_j$ is one of those
+//!    the minimum runs over.
+//! 3. $e_j$ was kept, so $g^\downarrow(v_{j-1}) + c(e_j) + g^\uparrow(v_j) \le$ opt, and with
+//!    $g^\downarrow(v_j) + g^\uparrow(v_j) \ge$ opt this gives
+//!    $g^\downarrow(v_j) \ge$ opt $- g^\uparrow(v_j) \ge g^\downarrow(v_{j-1}) + c(e_j)$.
+//! 4. 2 and 3 give the equality, and the induction hypothesis the sum.
+//!
+//! At the sink, the path costs $g^\downarrow(\text{sink})$, the cheapest cost of all, opt: every
+//! path left is optimal, and soundness keeps every optimal one. On an exact diagram the cheapest
+//! path is a solution, so the first round of `improve_bound` after the refinement sets $B$ to the
+//! optimum, and the next settle leaves exactly the optimal solutions. With a larger $B$, every
+//! edge left lies on a path of cost at most $B$, but a path left can cost more.
+//!
+//! The local search does not use any of this: its decomposed diagrams are compiled with
+//! [`Compiler::new`], which ignores the objective.
+//!
 //! ## Unsatisfiability
 //!
 //! If propagation removes the root or the sink, the constraints have no solution. `Compiler::unsat`
@@ -298,6 +350,7 @@
 //! | `merging.rs` | `collapse` and `merge_layer` |
 //! | `hashes.rs` | the row hashes and the fingerprint of the diagram |
 //! | `compaction.rs` | `clean`, `compact_around`, and the renumbering they share |
+//! | `objective.rs` | the bound on the objective, the best solution, the cheapest paths |
 //! | `order.rs` | the repair of the branching order for `Regular` |
 //! | `check.rs` | `check_invariants`, run after `new` and `refine` in debug builds |
 //! | `test_mdd.rs` | the tests of the compiler |
@@ -344,7 +397,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 use crate::constraints::{
-    AllDifferent, Among, AtLeast, Disjunctive, Gcc, NotEquals, Propagator, Regular, Sum, Table,
+    AllDifferent, Among, AtLeast, Disjunctive, Gcc, NotEquals, ObjectiveBound, Propagator, Regular,
+    Sum, Table,
 };
 
 #[macro_use]
@@ -354,6 +408,7 @@ mod compaction;
 mod group;
 mod hashes;
 mod merging;
+mod objective;
 mod order;
 mod propagation;
 mod refinement;
@@ -364,6 +419,7 @@ use compaction::*;
 use group::*;
 use hashes::*;
 use kinds::*;
+use objective::*;
 use propagation::*;
 
 pub(crate) use order::enforce_precedence_order;
@@ -403,6 +459,12 @@ pub struct Compiler {
     select_heuristic: SelectHeuristic,
     /// How a node is split: every class then a merge, or up to the room of the layer
     split_heuristic: SplitHeuristic,
+    /// The constraints of the problem compiled in this diagram, by index, the objective aside:
+    /// a path is a solution if it satisfies them.
+    constraints: Vec<ConstraintIndex>,
+    /// The bound on the objective and the best solution found, if the objective is compiled (see
+    /// [`Compiler::with_objective`]).
+    optimisation: Option<Optimisation>,
 }
 
 /// A list per layer of the diagram.
@@ -435,7 +497,23 @@ impl Compiler {
         heuristic: CompilationHeuristic,
         constraints: &[ConstraintIndex],
     ) -> Self {
-        Self::build(problem, heuristic, constraints, true)
+        Self::build(problem, heuristic, constraints, true, false)
+    }
+
+    /// [`Compiler::new`], plus the objective of `problem` if it has one: the diagram then also
+    /// keeps the bound $f(x) \le B$ on it, as the constraint [`ObjectiveBound`], and tightens $B$
+    /// as it finds solutions (see "Optimisation" in the module documentation). Without an
+    /// objective, this is [`Compiler::new`].
+    ///
+    /// # Panics
+    ///
+    /// As [`Compiler::new`].
+    pub fn with_objective(
+        problem: Arc<Problem>,
+        heuristic: CompilationHeuristic,
+        constraints: &[ConstraintIndex],
+    ) -> Self {
+        Self::build(problem, heuristic, constraints, true, true)
     }
 
     /// [`Compiler::new`] with every constraint keeping properties of its own: the reference the
@@ -446,15 +524,17 @@ impl Compiler {
         heuristic: CompilationHeuristic,
         constraints: &[ConstraintIndex],
     ) -> Self {
-        Self::build(problem, heuristic, constraints, false)
+        Self::build(problem, heuristic, constraints, false, false)
     }
 
-    /// [`Compiler::new`], with shared properties if `share` is true.
+    /// [`Compiler::new`], with shared properties if `share` is true, and with the objective of
+    /// the problem, if it has one, if `objective` is true.
     fn build(
         problem: Arc<Problem>,
         heuristic: CompilationHeuristic,
-        constraints: &[ConstraintIndex],
+        constraint_indices: &[ConstraintIndex],
         share: bool,
+        objective: bool,
     ) -> Self {
         let CompilationHeuristic {
             ordering,
@@ -463,10 +543,15 @@ impl Compiler {
             split: split_heuristic,
         } = heuristic;
         merge_heuristic.check(&problem);
-        let mut constraints = constraints
+        let mut constraints = constraint_indices
             .iter()
             .map(|&constraint| problem[constraint].clone() as Box<dyn Constraint>)
             .collect::<Vec<Box<dyn Constraint>>>();
+        // The objective is the last constraint, in a group of its own.
+        let objective = problem.objective().filter(|_| objective).cloned();
+        if let Some(objective) = &objective {
+            constraints.push(Box::new(ObjectiveBound::new(objective)));
+        }
         let order = Self::branching_order(&problem, &constraints, &ordering);
         let number_layers = order.len();
         // The constraints learn the order before the first property is created: the properties
@@ -493,6 +578,10 @@ impl Compiler {
             number_layers,
             share,
         );
+        let optimisation = objective.map(|objective| {
+            let group = locate.last().expect("the objective is a constraint").0;
+            Optimisation::new(&problem, &objective, &order, group)
+        });
         let mut compiler = Self {
             mdd: LayeredMdd::with_layers(problem, number_layers),
             snapshot: OnceLock::new(),
@@ -505,6 +594,8 @@ impl Compiler {
             merge_heuristic,
             select_heuristic,
             split_heuristic,
+            constraints: constraint_indices.to_vec(),
+            optimisation,
         };
         compiler.mdd.order = order;
         compiler.build_width_one_diagram();

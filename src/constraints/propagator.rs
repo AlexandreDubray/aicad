@@ -123,6 +123,27 @@ pub trait Propagator: Constraint + sealed::Sealed {
     /// layer of the scope, before any fold.
     fn symbol(&self, value: isize) -> Self::Symbol;
 
+    /// The symbol of `value` as a value of `variable`, a variable of the scope: what the compiler
+    /// asks for. Defaults to [`symbol`](Propagator::symbol), which is right for every constraint
+    /// that reads a value the same way whichever variable takes it. The objective
+    /// ([`ObjectiveBound`](crate::constraints::ObjectiveBound)) is the exception: a value costs
+    /// what the cost of its variable says.
+    fn symbol_at(&self, variable: crate::modelling::VariableIndex, value: isize) -> Self::Symbol {
+        let _ = variable;
+        self.symbol(value)
+    }
+
+    /// True if the property tells nodes apart: the compiler collapses only the nodes whose
+    /// properties are equal, splits a node only if its parent edges bring different properties,
+    /// and ranks nodes for merging by their order keys. False for a property that loses nothing
+    /// when nodes are merged (its merge of two nodes is exactly its property of the union of their
+    /// paths), so that telling nodes apart by it would only add nodes: the compiler then leaves it
+    /// out of the row hashes, of the comparisons of `collapse` and of the split classes, and it
+    /// still folds it, merges it and filters with it. Its
+    /// [`is_single_state`](Propagator::is_single_state) must then be always true. Only
+    /// [`ObjectiveBound`](crate::constraints::ObjectiveBound) sets it to false.
+    const SHAPES_NODES: bool = true;
+
     /// The summary of no path at all: the start of a fold, and the neutral element of
     /// [`merge`](Propagator::merge).
     fn identity_property(&self) -> Self::Property;

@@ -114,6 +114,17 @@ impl Compiler {
                 break;
             }
             merged_lossily |= sweep.merged_lossily;
+            // A better solution in the diagram tightens the bound, once per sweep (see
+            // "Optimisation" in the module documentation).
+            if self.improve_bound() {
+                stopped = self.settle(&mut budget);
+                if self.mdd.is_unsat() {
+                    return None;
+                }
+                if stopped.is_some() {
+                    break;
+                }
+            }
             match self.after_sweep(
                 sweep.split,
                 merged_lossily,
@@ -140,6 +151,14 @@ impl Compiler {
         // makes them follow the paths, as at the end of an unlimited refinement. A refinement
         // stopped by a limit does not settle: it stops.
         if !settled && stopped.is_none() {
+            stopped = self.settle(&mut budget);
+            if self.mdd.is_unsat() {
+                return None;
+            }
+        }
+        // The settled diagram may hold a better solution, whose bound removes more; on an exact
+        // diagram, the first one is optimal and this ends after a single round.
+        while stopped.is_none() && self.improve_bound() {
             stopped = self.settle(&mut budget);
             if self.mdd.is_unsat() {
                 return None;

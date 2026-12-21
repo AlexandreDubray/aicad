@@ -24,6 +24,11 @@
 .. autofunction:: regular
 .. autofunction:: table
 .. autofunction:: disjunctive
+
+.. autoclass:: LinearExpr
+   :members:
+
+.. autofunction:: cost
 ```
 
 ## Compiling

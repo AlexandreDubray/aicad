@@ -154,3 +154,58 @@ def test_constraint_satisfaction_with_equal_constraints():
     m.add(ac.equal(x[0], 1), ac.all_different(x), ac.not_equal(x[1], x[2]))
     assert [m.is_constraint_satisfied(c, [1, 0, 0]) for c in m.constraints] == [True, False, False]
     assert [m.is_constraint_satisfied(c, [0, 1, 2]) for c in m.constraints] == [False, True, True]
+
+
+# --- objective --- #
+
+
+def test_operators_build_a_separable_expression():
+    m = ac.Model()
+    x = m.int_vars(3, domain=range(3))
+    obj = sum(w * v for w, v in zip([1, 2, 3], x)) + 5
+    assert isinstance(obj, ac.LinearExpr)
+    assert obj.value([2, 1, 0]) == 2 + 2 + 5
+    # Coefficients on either side, subtraction, negation and a repeated variable.
+    obj = x[0] * 2 + 3 * x[0] - x[1] - (-x[2]) + 1 - 4
+    assert obj.value([1, 2, 2]) == 5 - 2 + 2 - 3
+    assert obj.variables == list(x)
+    assert (7 - x[0]).value([3, 0, 0]) == 4
+    assert (x[0] + ac.cost(x[0], {0: 4, 1: 0, 2: 9})).value([2, 0, 0]) == 11
+
+
+def test_products_of_variables_are_refused():
+    m = ac.Model()
+    x = m.int_vars(2, domain=range(2))
+    with pytest.raises(TypeError):
+        x[0] * x[1]
+    with pytest.raises(TypeError):
+        (x[0] + 1) * x[1]
+    with pytest.raises(TypeError):
+        x[0] * 0.5
+
+
+def test_minimize_and_maximize():
+    m = ac.Model()
+    x = m.int_vars(2, domain=range(3))
+    assert not m.has_objective and m.objective_value([0, 0]) is None
+    m.minimize(2 * x[0] + ac.cost(x[1], {0: 1, 1: 0, 2: 5}))
+    assert m.has_objective and m.objective_value([1, 2]) == 7
+    m.maximize(x[0] - x[1])
+    assert m.objective_value([2, 0]) == 2
+    copy = pickle.loads(pickle.dumps(m))
+    assert copy.objective_value([2, 0]) == 2 and m.copy().objective_value([0, 1]) == -1
+
+
+def test_objective_validation():
+    m = ac.Model()
+    x = m.int_vars(2, domain=range(3))
+    with pytest.raises(ModelError, match="no entry for the value 2"):
+        m.minimize(ac.cost(x[0], {0: 1, 1: 1}))
+    with pytest.raises(ModelError):
+        m.minimize(ac.Model().int_var(range(2)) + x[0])
+    with pytest.raises(ModelError):
+        m.minimize("x")
+    # A cost table only needs the values left in the domain.
+    m.add(ac.equal(x[1], 1))
+    m.minimize(ac.cost(x[1], {1: 3}))
+    assert m.objective_value([0, 1]) == 3
